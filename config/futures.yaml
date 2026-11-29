@@ -27,5 +27,5 @@ roots:
     price_uom: USD/gal
 
 measure_uom:
-  oi: n
-  volume: n
+  oi: noc
+  volume: noc
