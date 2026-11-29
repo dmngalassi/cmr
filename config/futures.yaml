@@ -1,0 +1,31 @@
+contract_month_codes:
+  F: 1
+  G: 2
+  H: 3
+  J: 4
+  K: 5
+  M: 6
+  N: 7
+  Q: 8
+  U: 9
+  V: 10
+  X: 11
+  Z: 12
+
+roots:
+  CL:
+    description: WTI crude oil
+    price_uom: USD/bbl
+  B:
+    description: ICE Brent crude
+    price_uom: USD/bbl
+  HO:
+    description: Heating oil / ULSD
+    price_uom: USD/gal
+  RB:
+    description: RBOB gasoline
+    price_uom: USD/gal
+
+measure_uom:
+  oi: n
+  volume: n

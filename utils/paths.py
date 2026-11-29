@@ -19,3 +19,7 @@ def get_tickers_root() -> Path:
 def get_utils_root() -> Path:
     """Return the root utils folder"""
     return get_project_root() / "utils"
+
+def get_config_root() -> Path:
+    """Return the root config folder"""
+    return get_project_root() / "config"
