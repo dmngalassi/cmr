@@ -14,3 +14,8 @@ def get_data_root() -> Path:
 def get_tickers_root() -> Path:
     """Return the root folder for ticker data."""
     return get_data_root() / "tickers"
+
+
+def get_utils_root() -> Path:
+    """Return the root utils folder"""
+    return get_project_root() / "utils"
