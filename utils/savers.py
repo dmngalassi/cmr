@@ -67,3 +67,83 @@ def save_formatted_parquet(
         )
 
     return _save_parquet(df, location, index=False)
+
+from pathlib import Path
+
+import pandas as pd
+
+
+def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
+    """Append only unseen root/contract/date observations to a raw Parquet file."""
+    output_path = Path(output_path)
+    date_key = "__comparison_date__"
+    keys = ["root", "contract", date_key]
+    required = ["root", "contract", "date"]
+
+    if date_key in df.columns:
+        raise ValueError(f"Raw data contains reserved column {date_key!r}.")
+
+    missing = [column for column in required if column not in df.columns]
+    if missing:
+        raise ValueError(f"Raw dataframe is missing key columns: {missing}")
+
+    if df.empty and not output_path.exists():
+        raise ValueError(
+            f"FinzData returned no rows and {output_path} does not exist."
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    new_data = df.copy()
+    new_data[date_key] = pd.to_datetime(new_data["date"]).dt.normalize()
+
+    # Remove duplicate keys within this download.
+    new_data = new_data.drop_duplicates(subset=keys, keep="last")
+
+    if output_path.exists():
+        existing = pd.read_parquet(output_path)
+
+        missing = [column for column in required if column not in existing.columns]
+        if missing:
+            raise ValueError(f"Existing raw file is missing key columns: {missing}")
+
+        if date_key in existing.columns:
+            raise ValueError(
+                f"Existing raw file already contains reserved column {date_key!r}."
+            )
+
+        existing[date_key] = pd.to_datetime(existing["date"]).dt.normalize()
+
+        existing_keys = pd.MultiIndex.from_frame(existing[keys])
+        downloaded_keys = pd.MultiIndex.from_frame(new_data[keys])
+        is_new = ~downloaded_keys.isin(existing_keys)
+
+        new_rows = new_data.loc[is_new].drop(columns=date_key)
+
+        # If there are no new observations, leave the saved file untouched.
+        if new_rows.empty:
+            return {
+                "path": output_path,
+                "added_rows": 0,
+                "added_by_contract": {},
+                "total_rows": len(existing),
+            }
+
+        existing = existing.drop(columns=date_key)
+        combined = pd.concat([existing, new_rows], ignore_index=True, sort=False)
+    else:
+        new_rows = new_data.drop(columns=date_key)
+        combined = new_rows.reset_index(drop=True)
+
+    combined.to_parquet(output_path, index=False)
+
+    added_by_contract = (
+        new_rows.groupby("contract").size().sort_index().astype(int).to_dict()
+    )
+
+    return {
+        "path": output_path,
+        "added_rows": len(new_rows),
+        "added_by_contract": added_by_contract,
+        "total_rows": len(combined),
+    }

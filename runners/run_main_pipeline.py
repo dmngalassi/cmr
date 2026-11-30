@@ -1,5 +1,6 @@
 from fetchers.fetch_finzdata import run_fetch_finzdata
-from standardize.stdize_finzdata import run_stdize_finzdata
+from standardizers.stdize_finzdata import run_stdize_finzdata
+from calculators.time_spreads import run_time_spreads
 
 
 def run_main_pipeline():
@@ -12,6 +13,10 @@ def run_main_pipeline():
     
     print("Standardize data...")
     run_stdize_finzdata()
+    print("-------------------------------------------------")
+
+    print("Calculate time spreads...")
+    run_time_spreads()
     print("-------------------------------------------------")
 
     print("Data pipeline completed.")

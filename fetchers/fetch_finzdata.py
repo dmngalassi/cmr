@@ -5,11 +5,10 @@ import finzdata as fd
 from dotenv import load_dotenv
 
 from utils.paths import get_project_root, get_tickers_root
-from utils.savers import save_raw_parquet
+from utils.savers import append_new_raw_parquet
 
 
 def run_fetch_finzdata():
-    # Fetch and save the data
     load_dotenv(get_project_root() / ".env")
 
     if not os.getenv("FINZDATA_API_KEY"):
@@ -21,7 +20,7 @@ def run_fetch_finzdata():
     for i, ticker in enumerate(("CL", "B", "HO", "RB")):
         print(f"Pulling raw {ticker} futures data...")
 
-        # One request returns the available contracts for this root.
+        # One request returns the currently available data for this root.
         df = client.futures(ticker, continuous=False)
 
         output_path = (
@@ -31,17 +30,24 @@ def run_fetch_finzdata():
             / "fixed"
             / "raw.parquet"
         )
-        saved_path = save_raw_parquet(df, output_path)
+        summary = append_new_raw_parquet(df, output_path)
 
-        print(
-            f"{ticker}: saved {len(df):,} rows, "
-            f"{df['contract'].nunique()} contracts to {saved_path}"
-        )
+        if summary["added_rows"] == 0:
+            print(f"{ticker}: No new data found. Existing rows left unchanged.")
+        else:
+            contract_counts = ", ".join(
+                f"{contract}: {count:,}"
+                for contract, count in summary["added_by_contract"].items()
+            )
+            print(
+                f"{ticker}: added {summary['added_rows']:,} new observations "
+                f"({contract_counts}); "
+                f"{summary['total_rows']:,} total rows saved to {summary['path']}"
+            )
 
-        # Brief pause between roots to stay comfortably below the per-minute limit.
+        # Brief pause between roots to stay below the per-minute limit.
         if i < 3:
             time.sleep(1)
-
 
 if __name__ == "__main__":
     run_fetch_finzdata()

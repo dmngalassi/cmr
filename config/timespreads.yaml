@@ -1,0 +1,22 @@
+spreads:
+  ts12:
+    tickers: [CL, B, HO, RB]
+    method: sliding_mseries
+    near_start: 1
+    far_start: 2
+
+  ts26:
+    tickers: [CL, B, HO, RB]
+    method: sliding_mseries
+    near_start: 2
+    far_start: 6
+
+  tsJJ:
+    tickers: [CL, B, HO, RB]
+    method: calendar_month
+    month: 6
+
+  tsDD:
+    tickers: [CL, B, HO, RB]
+    method: calendar_month
+    month: 12
