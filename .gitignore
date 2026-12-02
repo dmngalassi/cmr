@@ -6,3 +6,5 @@
 __pycache__/
 data/
 .vscode/
+Oauth_credentials.json
+Oauth_token.json

@@ -3,7 +3,6 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from utils.paths import get_project_root
 import json
 import os
 import re
@@ -24,7 +23,23 @@ def run_jodi_production():
     months_to_keep = 12
     lookback_months = 36
 
-    project_root = get_project_root()
+    script_path = Path(__file__).resolve()
+    project_root = next(
+        (
+            parent
+            for parent in script_path.parents
+            if (parent / "config" / "jodi.yaml").is_file()
+        ),
+        None,
+    )
+    if project_root is None:
+        expected_path = script_path.parents[0] / "config" / "jodi.yaml"
+        raise FileNotFoundError(
+            "Could not locate the project config file by searching parent folders. "
+            f"Expected config/jodi.yaml somewhere above {script_path}; "
+            f"for example: {expected_path}"
+        )
+
     config_path = project_root / "config" / "jodi.yaml"
     env_path = project_root / ".env"
     output_root = project_root / "data" / "jodi"
@@ -73,6 +88,16 @@ def run_jodi_production():
     def load_codes():
         with config_path.open("r", encoding="utf-8") as stream:
             config = yaml.safe_load(stream)
+        if not isinstance(config, dict):
+            raise ValueError(
+                f"JODI config at {config_path} is empty or does not contain a "
+                "top-level YAML mapping."
+            )
+        if "products" not in config or "flows" not in config:
+            raise ValueError(
+                f"JODI config at {config_path} must have top-level 'products' "
+                "and 'flows' mappings."
+            )
 
         products = [
             code
@@ -91,7 +116,10 @@ def run_jodi_production():
                 "jodi.yaml is missing expected primary codes: "
                 f"products={sorted(missing_products)}, flows={sorted(missing_flows)}"
             )
-        return products, flows
+        country_names = config.get("countries", {})
+        if not isinstance(country_names, dict):
+            raise ValueError("jodi.yaml 'countries' must be a country-code-to-name mapping.")
+        return products, flows, country_names
 
     def get_token(email, password):
         body = urlencode({"username": email, "password": password}).encode("utf-8")
@@ -174,7 +202,7 @@ def run_jodi_production():
                 time.sleep(0.1)
         return observations
 
-    def save_tables(observations):
+    def save_tables(observations, country_names):
         if not observations:
             raise RuntimeError("JODI returned no observations for the requested series.")
 
@@ -189,10 +217,15 @@ def run_jodi_production():
         frame = frame.loc[frame["unit"] == unit].copy()
         if frame.empty:
             raise RuntimeError(f"JODI returned no observations in {unit}.")
+        frame["country"] = frame["country"].map(country_names).fillna(frame["country"])
 
         available_months = sorted(frame["date"].dropna().astype(str).unique())
         months = available_months[-months_to_keep:]
         frame = frame.loc[frame["date"].astype(str).isin(months)]
+        all_countries = sorted(
+            set(country_names.values())
+            | set(frame["country"].dropna().astype(str))
+        )
 
         written = []
         for flow_code, folder in flow_folders.items():
@@ -207,8 +240,8 @@ def run_jodi_production():
                     values="quantity",
                     aggfunc="last",
                 )
-                table = table.reindex(columns=months)
-                table.index.name = "country_code"
+                table = table.reindex(index=all_countries, columns=months)
+                table.index.name = "country_name"
                 table.columns.name = "month"
 
                 output_path = output_root / folder / f"{file_stem}.parquet"
@@ -219,12 +252,12 @@ def run_jodi_production():
         return written, months
 
     print("Fetch JODI production and from-other-sources data...")
-    products, flows = load_codes()
+    products, flows, country_names = load_codes()
     email, password = get_credentials()
     observations = fetch_observations(products, flows, email, password)
 
     print("Save country-by-month Parquet tables...")
-    written, months = save_tables(observations)
+    written, months = save_tables(observations, country_names)
     first_month = months[0] if months else None
     last_month = months[-1] if months else None
 
