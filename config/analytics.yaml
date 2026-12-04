@@ -1,38 +1,24 @@
-source_layer: radj
-
-roots:
-  CL:
+metrics:
+  volatility:
+    source_layer: radj
+    roots:
+      - CL
+      - B
+      - HO
+      - RB
     datasets:
       - outright
       - ts12
       - ts26
-    metrics:
-      - volatility
-      - historical_var
 
-  B:
+  historical_var:
+    source_layer: radj
+    roots:
+      - CL
+      - B
+      - HO
+      - RB
     datasets:
       - outright
       - ts12
       - ts26
-    metrics:
-      - volatility
-      - historical_var
-
-  HO:
-    datasets:
-      - outright
-      - ts12
-      - ts26
-    metrics:
-      - volatility
-      - historical_var
-
-  RB:
-    datasets:
-      - outright
-      - ts12
-      - ts26
-    metrics:
-      - volatility
-      - historical_var
