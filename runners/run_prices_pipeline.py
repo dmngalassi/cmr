@@ -1,4 +1,4 @@
-from fetchers.fetch_finzdata import run_fetch_finzdata
+from fetchers.prices.fetch_finzdata import run_fetch_finzdata
 from standardizers.stdize_finzdata import run_stdize_finzdata
 from calculators.time_spreads import run_time_spreads
 

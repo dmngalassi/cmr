@@ -23,326 +23,249 @@ ROLL_FILES = {
     "ts26": "ts26.parquet",
 }
 
-MAX_MSERIES = 18
+MAX_MSERIES = 12
+ROLL_BUSINESS_DAYS_BEFORE_LTD = 3
 
 
-def _build_roll_dates(expiries, trading_dates):
-    """Find each LTD's third previous observed trading date."""
-    if not trading_dates:
-        raise ValueError("No trading dates are available to build roll dates.")
-
-    latest_date = max(trading_dates)
-    roll_dates = {}
-
-    for matkey, expiry_value in expiries.items():
-        ltd = pd.Timestamp(expiry_value).normalize()
-
-        # Avoid assigning a false roll date to distant future expiries when
-        # the dataset does not yet contain their nearby trading sessions.
-        if ltd > latest_date + pd.Timedelta(days=3):
-            continue
-
-        prior_trading_dates = [
-            trading_date
-            for trading_date in trading_dates
-            if trading_date < ltd
-        ]
-
-        if len(prior_trading_dates) >= 3:
-            roll_dates[matkey] = prior_trading_dates[-3]
-
-    return roll_dates
-
-
-def _next_maturity_row(day, current_row):
-    """Return the next available maturity row for this date."""
-    later_rows = day.loc[
-        day["_maturity_date"] > current_row["_maturity_date"]
-    ].sort_values("_maturity_date")
-
-    if later_rows.empty:
-        return None
-
-    return later_rows.iloc[0]
-
-
-def calculate_roll_adjusted_dataframe(
-    fixed_df,
-    expiries,
-    trading_dates,
-    asof,
-    max_mseries=MAX_MSERIES,
-):
-    """Create additive back-adjusted series from a fixed outright/spread file."""
-    required_columns = STANDARD_COLUMNS
-    missing = [
-        column for column in required_columns
-        if column not in fixed_df.columns
-    ]
-    if missing:
-        raise ValueError(f"Fixed dataframe is missing columns: {missing}")
-
-    data = fixed_df.copy()
-    data["_date"] = pd.to_datetime(
-        data["valuedate"],
-        format="%d-%m-%Y",
-    )
-    data["_matkey"] = data["matkey"].astype(str).str.zfill(6)
-    data["_maturity_date"] = pd.to_datetime(
-        data["_matkey"],
-        format="%m%Y",
-    )
-    data["_mseries"] = pd.to_numeric(
-        data["mseries"],
-        errors="raise",
-    ).astype(int)
-    data["_value"] = pd.to_numeric(
-        data["value"],
-        errors="coerce",
-    ).astype(float)
-
-    expiry_dates = {
-        str(matkey).zfill(6): pd.Timestamp(expiry).normalize()
-        for matkey, expiry in expiries.items()
-    }
-    roll_dates = _build_roll_dates(expiry_dates, trading_dates)
-
-    daily_data = {}
-    for valuedate, day in data.groupby("_date", sort=True):
-        if day["_matkey"].duplicated().any():
-            raise ValueError(
-                f"Duplicate matkey rows on {valuedate:%d-%m-%Y}."
-            )
-
-        daily_data[pd.Timestamp(valuedate)] = (
-            day.sort_values("_maturity_date")
-            .set_index("_matkey", drop=False)
-        )
-
-    dates = sorted(daily_data)
-    if not dates:
-        return pd.DataFrame(columns=STANDARD_COLUMNS), 0
-
-    first_date = dates[0]
-    first_day = daily_data[first_date]
-    records = []
-    total_rolls = 0
-
-    available_depths = set(first_day["_mseries"].tolist())
-    depths_to_build = [
-        depth
-        for depth in range(1, max_mseries + 1)
-        if depth in available_depths
-    ]
-
-    for output_mseries in depths_to_build:
-        initial_rows = first_day.loc[
-            first_day["_mseries"] == output_mseries
-        ]
-        if initial_rows.empty:
-            continue
-
-        current_row = initial_rows.iloc[0]
-        current_matkey = current_row["_matkey"]
-
-        if current_matkey not in expiry_dates:
-            raise ValueError(
-                f"No expiry date for initial matkey {current_matkey}."
-            )
-
-        # If the first available data date is already on or past a roll,
-        # start from the next listed maturity. There is no earlier history
-        # available to back-adjust in this case.
-        while True:
-            ltd = expiry_dates[current_matkey]
-            scheduled_roll = roll_dates.get(current_matkey)
-
-            if ltd > first_date and (
-                scheduled_roll is None or scheduled_roll > first_date
-            ):
-                break
-
-            next_row = _next_maturity_row(first_day, current_row)
-            if next_row is None:
-                raise ValueError(
-                    f"Cannot initialize mseries {output_mseries}: "
-                    f"no later maturity is available after {current_matkey}."
-                )
-
-            current_row = next_row
-            current_matkey = current_row["_matkey"]
-
-            if current_matkey not in expiry_dates:
-                raise ValueError(
-                    f"No expiry date for matkey {current_matkey}."
-                )
-
-        series_records = []
-
-        for valuedate in dates:
-            day = daily_data[valuedate]
-
-            # Roll on the scheduled date, moving one available maturity
-            # forward. The same date's old and new values determine the gap.
-            while True:
-                if current_matkey not in expiry_dates:
-                    raise ValueError(
-                        f"No expiry date for active matkey {current_matkey}."
-                    )
-
-                scheduled_roll = roll_dates.get(current_matkey)
-                if scheduled_roll is None or valuedate < scheduled_roll:
-                    break
-
-                if current_matkey not in day.index:
-                    raise ValueError(
-                        f"{current_matkey} is missing on its roll date "
-                        f"{valuedate:%d-%m-%Y}."
-                    )
-
-                old_row = day.loc[current_matkey]
-                next_row = _next_maturity_row(day, old_row)
-
-                if next_row is None:
-                    raise ValueError(
-                        f"No next maturity is available to roll "
-                        f"{current_matkey} on {valuedate:%d-%m-%Y}. "
-                        f"Check that the fixed curve has a buffer beyond "
-                        f"mseries {max_mseries}."
-                    )
-
-                old_value = old_row["_value"]
-                new_value = next_row["_value"]
-
-                if pd.isna(old_value) or pd.isna(new_value):
-                    raise ValueError(
-                        f"Missing old or new value for the "
-                        f"{current_matkey} roll on {valuedate:%d-%m-%Y}."
-                    )
-
-                adjustment = float(new_value) - float(old_value)
-
-                # Back-adjust all observations before the roll date.
-                for previous_record in series_records:
-                    previous_record["value"] = round(
-                        previous_record["value"] + adjustment,
-                        3,
-                    )
-
-                current_matkey = next_row["_matkey"]
-                total_rolls += 1
-
-            if current_matkey not in day.index:
-                # Keep the chain state through dates where that maturity
-                # has no observation.
-                continue
-
-            active_row = day.loc[current_matkey]
-            active_value = active_row["_value"]
-
-            if pd.isna(active_value):
-                continue
-
-            series_records.append(
-                {
-                    "valuedate": valuedate.strftime("%d-%m-%Y"),
-                    "asof": asof,
-                    "type": active_row["type"],
-                    "matkey": current_matkey,
-                    "mseries": output_mseries,
-                    "value": round(float(active_value), 3),
-                    "uom": active_row["uom"],
-                }
-            )
-
-        records.extend(series_records)
-
-    result = pd.DataFrame(records, columns=STANDARD_COLUMNS)
-
-    if not result.empty:
-        result["mseries"] = result["mseries"].astype(int)
-        result["value"] = result["value"].astype(float)
-
-        result = (
-            result.assign(
-                _sort_date=pd.to_datetime(
-                    result["valuedate"],
-                    format="%d-%m-%Y",
-                )
-            )
-            .sort_values(
-                ["_sort_date", "mseries"],
-                ascending=[False, True],
-            )
-            .drop(columns="_sort_date")
-            .reset_index(drop=True)
-        )
-
-    return result, total_rolls
-
-
-def run_roll_adjustment():
+def run_roll_adjust():
+    """Roll-adjust configured tickers' outright and time-spread data."""
     with (get_config_root() / "expiry.yaml").open(
         encoding="utf-8"
     ) as file:
-        expiry_calendar = yaml.safe_load(file)
+        expiry_config = yaml.safe_load(file)
 
     tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
 
-    for ticker, expiries in expiry_calendar.items():
-        fixed_path = tickers_root / ticker / "px" / "fixed"
-        outright_path = fixed_path / "outright.parquet"
+    for ticker, ticker_expiries in expiry_config.items():
+        print(f"\nRoll-adjusting {ticker}...")
 
-        if not outright_path.exists():
-            raise FileNotFoundError(
-                f"Fixed outright file not found: {outright_path}"
-            )
+        fixed_root = tickers_root / ticker / "px" / "fixed"
+        radj_root = tickers_root / ticker / "px" / "radj"
 
-        outright_df = pd.read_parquet(outright_path)
-        trading_dates = sorted(
-            pd.to_datetime(
-                outright_df["valuedate"],
-                format="%d-%m-%Y",
-            ).unique()
-        )
-        trading_dates = [
-            pd.Timestamp(trading_date).normalize()
-            for trading_date in trading_dates
-        ]
-
-        radj_path = tickers_root / ticker / "px" / "radj"
-
-        for type_name, filename in ROLL_FILES.items():
-            input_path = fixed_path / filename
+        for data_type, filename in ROLL_FILES.items():
+            input_path = fixed_root / filename
 
             if not input_path.exists():
                 raise FileNotFoundError(
-                    f"Fixed {type_name} file not found: {input_path}"
+                    f"Fixed {data_type} file not found: {input_path}"
                 )
 
-            fixed_df = pd.read_parquet(input_path)
-            adjusted_df, roll_count = calculate_roll_adjusted_dataframe(
-                fixed_df=fixed_df,
-                expiries=expiries,
-                trading_dates=trading_dates,
-                asof=asof,
-                max_mseries=MAX_MSERIES,
+            fixed = pd.read_parquet(input_path)
+
+            missing_columns = [
+                column
+                for column in STANDARD_COLUMNS
+                if column not in fixed.columns
+            ]
+            if missing_columns:
+                raise ValueError(
+                    f"{input_path} is missing columns: {missing_columns}"
+                )
+
+            data = fixed.copy()
+            data["_date"] = pd.to_datetime(
+                data["valuedate"],
+                format="%d-%m-%Y",
+            )
+            data["_matkey"] = data["matkey"].astype(str).str.zfill(6)
+            data["_maturity_date"] = pd.to_datetime(
+                data["_matkey"],
+                format="%m%Y",
+            )
+            data["_mseries"] = pd.to_numeric(
+                data["mseries"],
+                errors="raise",
+            ).astype(int)
+            data["_value"] = pd.to_numeric(
+                data["value"],
+                errors="coerce",
             )
 
-            output_path = radj_path / filename
+            if data.duplicated(["_date", "_matkey"]).any():
+                raise ValueError(
+                    f"{input_path} contains duplicate valuedate/matkey rows."
+                )
+
+            expiries = {
+                str(matkey).zfill(6): pd.Timestamp(expiry).normalize()
+                for matkey, expiry in ticker_expiries.items()
+            }
+
+            # Group each day's fixed curve by maturity.
+            daily_data = {
+                pd.Timestamp(valuedate): (
+                    day.sort_values("_maturity_date")
+                    .set_index("_matkey", drop=False)
+                )
+                for valuedate, day in data.groupby("_date", sort=True)
+            }
+
+            trading_dates = sorted(daily_data)
+            if not trading_dates:
+                print(f"{ticker} {data_type}: no rows to process.")
+                continue
+
+            latest_data_date = trading_dates[-1]
+
+            # For each maturity, identify the roll date as the third weekday
+            # before LTD. If prices for both maturities are unavailable that
+            # day, use the latest earlier date where both are available.
+            roll_events = {}
+
+            for outgoing_matkey, last_trade_date in expiries.items():
+                scheduled_date = pd.Timestamp(last_trade_date).normalize()
+                weekdays_counted = 0
+
+                while weekdays_counted < ROLL_BUSINESS_DAYS_BEFORE_LTD:
+                    scheduled_date -= pd.Timedelta(days=1)
+                    if scheduled_date.weekday() < 5:
+                        weekdays_counted += 1
+
+                # This expiry is beyond the data currently available.
+                if scheduled_date > latest_data_date:
+                    continue
+
+                candidate_dates = [
+                    valuedate
+                    for valuedate in trading_dates
+                    if valuedate <= scheduled_date
+                    and outgoing_matkey in daily_data[valuedate].index
+                ]
+
+                for roll_date in reversed(candidate_dates):
+                    day = daily_data[roll_date]
+
+                    later_maturities = day.loc[
+                        day["_maturity_date"]
+                        > day.loc[outgoing_matkey, "_maturity_date"]
+                    ].sort_values("_maturity_date")
+
+                    if later_maturities.empty:
+                        continue
+
+                    incoming_row = later_maturities.iloc[0]
+                    incoming_matkey = incoming_row["_matkey"]
+                    outgoing_value = day.loc[outgoing_matkey, "_value"]
+                    incoming_value = incoming_row["_value"]
+
+                    if pd.isna(outgoing_value) or pd.isna(incoming_value):
+                        continue
+
+                    roll_events[outgoing_matkey] = {
+                        "scheduled_date": scheduled_date,
+                        "roll_date": roll_date,
+                        "incoming_matkey": incoming_matkey,
+                        "gap": float(incoming_value - outgoing_value),
+                    }
+
+                    if roll_date < scheduled_date:
+                        print(
+                            f"{ticker} {data_type} {outgoing_matkey}: "
+                            f"no paired prices on scheduled roll date "
+                            f"{scheduled_date:%d-%m-%Y}; using prior date "
+                            f"{roll_date:%d-%m-%Y}."
+                        )
+                    break
+
+                if outgoing_matkey not in roll_events:
+                    print(
+                        f"{ticker} {data_type} {outgoing_matkey}: "
+                        "no earlier date found with both prices; "
+                        "roll event skipped."
+                    )
+
+            first_date = trading_dates[0]
+            first_day = daily_data[first_date]
+            result_records = []
+            applied_rolls = 0
+
+            # Build each continuous curve depth separately, through M12.
+            for output_mseries in range(1, MAX_MSERIES + 1):
+                starting_rows = first_day.loc[
+                    first_day["_mseries"] == output_mseries
+                ]
+
+                if starting_rows.empty:
+                    continue
+
+                current_matkey = starting_rows.iloc[0]["_matkey"]
+                series_records = []
+
+                for valuedate in trading_dates:
+                    day = daily_data[valuedate]
+                    event = roll_events.get(current_matkey)
+
+                    # Switch to the incoming maturity on the selected roll
+                    # date; apply its price gap to all earlier observations.
+                    if event and valuedate == event["roll_date"]:
+                        for record in series_records:
+                            record["value"] = round(
+                                record["value"] + event["gap"],
+                                3,
+                            )
+
+                        current_matkey = event["incoming_matkey"]
+                        applied_rolls += 1
+
+                    if current_matkey not in day.index:
+                        continue
+
+                    active_row = day.loc[current_matkey]
+                    active_value = active_row["_value"]
+
+                    if pd.isna(active_value):
+                        continue
+
+                    series_records.append(
+                        {
+                            "valuedate": valuedate.strftime("%d-%m-%Y"),
+                            "asof": asof,
+                            "type": active_row["type"],
+                            "matkey": current_matkey,
+                            "mseries": output_mseries,
+                            "value": round(float(active_value), 3),
+                            "uom": active_row["uom"],
+                        }
+                    )
+
+                result_records.extend(series_records)
+
+            adjusted = pd.DataFrame(
+                result_records,
+                columns=STANDARD_COLUMNS,
+            )
+
+            if not adjusted.empty:
+                adjusted["mseries"] = adjusted["mseries"].astype(int)
+                adjusted["value"] = adjusted["value"].astype(float)
+
+                adjusted["_sort_date"] = pd.to_datetime(
+                    adjusted["valuedate"],
+                    format="%d-%m-%Y",
+                )
+                adjusted = (
+                    adjusted.sort_values(
+                        ["_sort_date", "mseries"],
+                        ascending=[False, True],
+                    )
+                    .drop(columns="_sort_date")
+                    .reset_index(drop=True)
+                )
+
+            output_path = radj_root / filename
             saved_path = save_formatted_parquet(
-                adjusted_df,
+                adjusted,
                 output_path,
                 STANDARD_COLUMNS,
             )
 
             print(
-                f"{ticker} {type_name}: saved {len(adjusted_df):,} rows "
-                f"across up to mseries {MAX_MSERIES}; "
-                f"processed {roll_count} rolls to {saved_path}"
+                f"{ticker} {data_type}: saved {len(adjusted):,} rows "
+                f"through M{MAX_MSERIES}; applied {applied_rolls} rolls "
+                f"to {saved_path}"
             )
 
 
 if __name__ == "__main__":
-    run_roll_adjustment()
+    run_roll_adjust()
