@@ -5,6 +5,7 @@ from standardizers.stdize_finzdata import run_stdize_finzdata
 from calculators.time_spreads import run_time_spreads
 from calculators.roll_adjust import run_roll_adjust
 from analytics.var_vol import run_rolling_var_vol_calc
+from analytics.technicals import run_technicals_calc
 
 
 def run_main_pipeline():
@@ -31,6 +32,10 @@ def run_main_pipeline():
 
         print("Calculate rolling volatility and historical VaR...")
         run_rolling_var_vol_calc()
+        print("-------------------------------------------------")
+
+        print("Calculate technical indicators...")
+        run_technicals_calc()
         print("-------------------------------------------------")
 
         print("Data pipeline completed.")
