@@ -8,7 +8,7 @@ from analytics.var_vol import run_rolling_var_vol_calc
 from analytics.technicals import run_technicals_calc
 
 
-def run_main_pipeline():
+def run_main_prices_pipeline():
     start_time = perf_counter()
     print("Starting data pipeline...")
     print("-------------------------------------------------")
@@ -46,4 +46,4 @@ def run_main_pipeline():
 
 
 if __name__ == "__main__":
-    run_main_pipeline()
+    run_main_prices_pipeline()
