@@ -1,7 +1,9 @@
+import os
 import time
 
 import httplib2
 import pandas as pd
+import requests
 from dotenv import load_dotenv
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2.credentials import Credentials
@@ -22,9 +24,11 @@ def run_eia_production():
 
     country_tab = "oil_production_by_country"
     group_tab = "oil_production_aggregate"
+    steo_tab = "total_oil_production_STEO"
 
     # --------------------------------------------------------
-    # Load and prepare EIA production data
+    # Load CSV and determine the last available total-liquids
+    # production month
     # --------------------------------------------------------
 
     data = pd.read_csv(get_data_root() / "petroleum_monthly.csv")
@@ -40,9 +44,45 @@ def run_eia_production():
         errors="coerce",
     )
 
+    production_activity = (
+        data["activity"].astype("string").str.strip().str.lower()
+        == "production"
+    )
+    total_liquids_product = (
+        data["product"].astype("string").str.strip().str.lower()
+        == "total petroleum and other liquids"
+    )
+
+    total_liquids_csv_dates = data.loc[
+        production_activity & total_liquids_product,
+        "date",
+    ].dropna()
+
+    if total_liquids_csv_dates.empty:
+        raise ValueError(
+            "No production rows found for 'total petroleum and other liquids' "
+            "in petroleum_monthly.csv."
+        )
+
+    last_csv_month = total_liquids_csv_dates.dt.to_period("M").max()
+    steo_start_period = str(last_csv_month)
+
+    print(
+        "Last CSV month for total petroleum and other liquids: "
+        f"{last_csv_month.strftime('%b %Y')}"
+    )
+    print(
+        "STEO pull starts in that same month for an overlap comparison: "
+        f"{steo_start_period}"
+    )
+
+    # --------------------------------------------------------
+    # Prepare International CSV production data
+    # --------------------------------------------------------
+
     prod_df = data.loc[
         (data["date"] >= pd.Timestamp("2024-01-01"))
-        & (data["activity"].str.lower() == "production")
+        & production_activity
     ].copy()
 
     prod_df = prod_df.drop(
@@ -65,11 +105,12 @@ def run_eia_production():
         }
     )
 
+    # EIA International CSV MBPD values are already thousand barrels per day.
+    # Relabel for consistency; do not multiply values by 1,000.
     prod_df["uom"] = prod_df["uom"].replace({"MBPD": "kbd"})
-    prod_df.loc[prod_df["uom"] == "kbd", "value"] *= 1000
 
     # --------------------------------------------------------
-    # Define groups
+    # Define groups for the International CSV aggregates
     # --------------------------------------------------------
 
     opec = [
@@ -102,19 +143,16 @@ def run_eia_production():
     opec_plus = opec + opec_extra
 
     # --------------------------------------------------------
-    # Validate data and create country/product/month table
+    # Pivot International CSV country/product/month data
     # --------------------------------------------------------
-
-    prod_df["date"] = pd.to_datetime(prod_df["date"], errors="coerce")
 
     duplicates = prod_df.duplicated(
         ["country_name", "product", "date"],
         keep=False,
     )
-
     if duplicates.any():
         raise ValueError(
-            "Duplicate country/product/month observations found. "
+            "Duplicate country/product/month observations found in the CSV. "
             "Inspect prod_df.loc[duplicates] before continuing."
         )
 
@@ -126,11 +164,11 @@ def run_eia_production():
     ]:
         missing = sorted(set(members) - available_countries)
         if missing:
-            print(f"{group_name} countries not found in the data: {missing}")
+            print(f"{group_name} countries absent from the CSV: {missing}")
 
     if "World" not in available_countries:
         raise ValueError(
-            "No 'World' rows found, so nonOPEC cannot be calculated as World − OPEC."
+            "No 'World' rows found in the CSV; cannot calculate nonOPEC."
         )
 
     country_table = prod_df.pivot(
@@ -139,8 +177,7 @@ def run_eia_production():
         values="value",
     ).sort_index()
 
-    # Drop countries that have reported values but are zero for all
-    # products and months. Keep World for the nonOPEC calculation.
+    # Drop countries whose reported product/month values are all zero.
     observed = (
         country_table.notna()
         .groupby(level="country_name")
@@ -168,55 +205,310 @@ def run_eia_production():
         )
     ]
 
-    print(f"Dropped {len(countries_to_drop)} all-zero countries:")
-    print(countries_to_drop)
+    print(f"Dropped {len(countries_to_drop)} all-zero CSV countries.")
 
     # --------------------------------------------------------
-    # Calculate OPEC, nonOPEC, and OPEC+ by product and month
+    # Calculate International CSV aggregates
     # --------------------------------------------------------
 
-    def sum_members(members):
+    def sum_csv_members(members):
         rows = country_table[
             country_table.index.get_level_values("country_name").isin(members)
         ]
         return rows.groupby(level="product").sum(min_count=1)
 
-    opec_table = sum_members(opec)
-    opec_plus_table = sum_members(opec_plus)
+    opec_csv = sum_csv_members(opec)
+    opec_plus_csv = sum_csv_members(opec_plus)
 
-    world_table = country_table.xs("World", level="country_name")
-    world_table = world_table.groupby(level="product").sum(min_count=1)
+    world_csv = country_table.xs("World", level="country_name")
+    world_csv = world_csv.groupby(level="product").sum(min_count=1)
 
-    nonopec_table = world_table.subtract(opec_table, fill_value=0)
+    nonopec_csv = world_csv.subtract(opec_csv, fill_value=0)
 
-    group_parts = []
-
+    csv_group_parts = []
     for group_name, group_data in [
-        ("OPEC", opec_table),
-        ("nonOPEC", nonopec_table),
-        ("OPEC+", opec_plus_table),
+        ("OPEC", opec_csv),
+        ("nonOPEC", nonopec_csv),
+        ("OPEC+", opec_plus_csv),
     ]:
         part = group_data.copy()
         part.index = pd.MultiIndex.from_arrays(
             [[group_name] * len(part), part.index],
             names=["group", "product"],
         )
-        group_parts.append(part)
+        csv_group_parts.append(part)
 
-    groups_table = pd.concat(group_parts).sort_index()
+    csv_groups_table = pd.concat(csv_group_parts).sort_index()
+
+    # --------------------------------------------------------
+    # Define STEO PAPR series
+    # --------------------------------------------------------
+
+    country_code_names = {
+        "CA": "Canada",
+        "MX": "Mexico",
+        "US": "United States",
+        "AR": "Argentina",
+        "BR": "Brazil",
+        "CO": "Colombia",
+        "GY": "Guyana",
+        "NO": "Norway",
+        "UK": "United Kingdom",
+        "AJ": "Azerbaijan",
+        "KZ": "Kazakhstan",
+        "RS": "Russia",
+        "MU": "Oman",
+        "QA": "Qatar",
+        "TC": "United Arab Emirates",
+        "AO": "Angola",
+        "EG": "Egypt",
+        "CH": "China",
+        "IN": "India",
+        "ID": "Indonesia",
+        "MY": "Malaysia",
+        "AG": "Algeria",
+        "CF": "Congo-Brazzaville",
+        "EK": "Equatorial Guinea",
+        "GB": "Gabon",
+        "IR": "Iran",
+        "IZ": "Iraq",
+        "KU": "Kuwait",
+        "LY": "Libya",
+        "NI": "Nigeria",
+        "SA": "Saudi Arabia",
+        "VE": "Venezuela",
+        "BA": "Bahrain",
+        "BX": "Brunei",
+        "OD": "South Sudan",
+        "SU": "Sudan",
+    }
+
+    requested_country_codes = [
+        "CA", "MX", "US", "AR", "BR", "CO", "GY", "NO", "UK",
+        "AJ", "KZ", "RS", "MU", "QA", "TC", "AO", "EG", "CH",
+        "IN", "ID", "MY", "AG", "CF", "EK", "GB", "IR", "IZ",
+        "KU", "LY", "NI", "SA", "VE", "AJ", "BA", "BX", "KZ",
+        "MY", "MX", "MU", "RS", "OD", "SU",
+    ]
+
+    # Deduplicate while preserving the requested order.
+    country_codes = list(dict.fromkeys(requested_country_codes))
+
+    country_series_names = {
+        f"PAPR_{code}": country_code_names[code]
+        for code in country_codes
+    }
+
+    region_series_names = {
+        "T3B_PAPR_R01": "North America",
+        "T3B_PAPR_R02": "LATAM",
+        "T3B_PAPR_R03": "Europe",
+        "T3B_PAPR_R04": "Eurasia",
+        "T3B_PAPR_R05": "Middle East",
+        "T3B_PAPR_R06": "Africa",
+        "T3B_PAPR_R07": "Asia",
+    }
+
+    aggregate_series_names = {
+        "PAPR_NONOPEC": "nonOPEC",
+        "PAPR_OPEC": "OPEC",
+    }
+
+    series_names = {
+        **country_series_names,
+        **region_series_names,
+        **aggregate_series_names,
+    }
+    series_ids = list(series_names)
+
+    # --------------------------------------------------------
+    # Load API key and pull STEO series in batches
+    # --------------------------------------------------------
+
+    project_root = get_project_root()
+    load_dotenv(project_root / ".env")
+
+    api_key = os.getenv("EIA_API_KEY")
+    if not api_key:
+        raise ValueError("EIA_API_KEY was not found in the project .env file.")
+
+    all_steo_rows = []
+    batch_size = 3
+
+    for start in range(0, len(series_ids), batch_size):
+        batch = series_ids[start : start + batch_size]
+        print(f"Pulling STEO series: {batch}")
+
+        params = [
+            ("api_key", api_key),
+            ("frequency", "monthly"),
+            ("data[]", "value"),
+            ("start", steo_start_period),
+            ("sort[0][column]", "period"),
+            ("sort[0][direction]", "asc"),
+            ("offset", 0),
+            ("length", 5000),
+        ]
+        params.extend(
+            ("facets[seriesId][]", series_id)
+            for series_id in batch
+        )
+
+        for attempt in range(1, 4):
+            try:
+                response = requests.get(
+                    "https://api.eia.gov/v2/steo/data/",
+                    params=params,
+                    timeout=(15, 120),
+                )
+                response.raise_for_status()
+                payload = response.json()
+
+                if payload.get("error"):
+                    raise RuntimeError(payload["error"])
+
+                rows = payload.get("response", {}).get("data", [])
+                if not rows:
+                    raise ValueError(
+                        f"No STEO observations returned for {batch}."
+                    )
+
+                all_steo_rows.extend(rows)
+                print(f"  Received {len(rows)} rows.")
+                break
+
+            except (
+                requests.RequestException,
+                RuntimeError,
+                ValueError,
+            ) as exc:
+                if attempt == 3:
+                    raise RuntimeError(
+                        f"Failed to pull STEO batch {batch}: {exc}"
+                    ) from exc
+
+                wait_seconds = attempt * 5
+                print(
+                    f"  Attempt {attempt} failed ({exc}); "
+                    f"retrying in {wait_seconds}s."
+                )
+                time.sleep(wait_seconds)
+
+        time.sleep(1)
+
+    steo_df = pd.DataFrame(all_steo_rows)
+    if steo_df.empty:
+        raise ValueError("The STEO API returned no observations.")
+
+    steo_df["seriesId"] = steo_df["seriesId"].astype(str).str.upper()
+    steo_df["period"] = pd.to_datetime(
+        steo_df["period"],
+        format="%Y-%m",
+        errors="coerce",
+    )
+    steo_df["value"] = pd.to_numeric(steo_df["value"], errors="coerce")
+
+    steo_df = steo_df.dropna(subset=["period", "value"])
+    steo_df = steo_df.loc[
+        steo_df["period"].dt.to_period("M") >= last_csv_month
+    ].copy()
+
+    returned_series = set(steo_df["seriesId"].unique())
+    missing_series = sorted(set(series_ids) - returned_series)
+    if missing_series:
+        raise ValueError(
+            "No STEO observations were returned for these requested series: "
+            f"{missing_series}"
+        )
+
+    duplicate_steo = steo_df.duplicated(
+        ["seriesId", "period"],
+        keep=False,
+    )
+    if duplicate_steo.any():
+        raise ValueError(
+            "Duplicate STEO series/month observations returned. "
+            "Inspect steo_df.loc[duplicate_steo]."
+        )
+
+    # STEO PAPR values are million barrels per day. Convert to kbd.
+    steo_df["value"] *= 1000
+
+    last_steo_month = steo_df["period"].max().to_period("M")
+    print(
+        f"STEO data range: {last_csv_month.strftime('%b %Y')} to "
+        f"{last_steo_month.strftime('%b %Y')} "
+        "(latest period returned by the API)."
+    )
+
+    # --------------------------------------------------------
+    # Calculate OPEC+ from the defined member-country series
+    # --------------------------------------------------------
+
+    opec_plus_codes = [
+        "AG", "CF", "EK", "GB", "IR", "IZ", "KU", "LY", "NI", "SA", "VE",
+        "AJ", "BA", "BX", "KZ", "MY", "MX", "MU", "RS", "OD", "SU",
+    ]
+    opec_plus_series = [f"PAPR_{code}" for code in opec_plus_codes]
+
+    steo_wide = steo_df.pivot(
+        index="seriesId",
+        columns="period",
+        values="value",
+    ).sort_index(axis=1)
+
+    missing_opec_plus_series = sorted(
+        set(opec_plus_series) - set(steo_wide.index)
+    )
+    if missing_opec_plus_series:
+        raise ValueError(
+            "Cannot calculate OPEC+: member-country series are missing: "
+            f"{missing_opec_plus_series}"
+        )
+
+    opec_plus_member_data = steo_wide.reindex(opec_plus_series)
+    member_counts = opec_plus_member_data.notna().sum(axis=0)
+    incomplete_months = member_counts[member_counts < len(opec_plus_series)]
+
+    if not incomplete_months.empty:
+        print(
+            "OPEC+ will be blank for months with missing member data: "
+            f"{[period.strftime('%b %Y') for period in incomplete_months.index]}"
+        )
+
+    opec_plus_values = opec_plus_member_data.sum(
+        axis=0,
+        min_count=len(opec_plus_series),
+    )
+
+    steo_wide.index = steo_wide.index.map(series_names)
+    steo_wide.loc["OPEC+"] = opec_plus_values
+
+    steo_row_order = (
+        [country_series_names[series_id] for series_id in country_series_names]
+        + list(region_series_names.values())
+        + ["OPEC", "nonOPEC", "OPEC+"]
+    )
+    steo_wide = steo_wide.reindex(steo_row_order)
+
+    steo_wide.columns = pd.to_datetime(steo_wide.columns).strftime("%b %y")
+    steo_wide.index.name = "name"
+
+    steo_table = steo_wide.reset_index()
+    steo_table.insert(
+        1,
+        "product",
+        "total petroleum and other liquids",
+    )
 
     # --------------------------------------------------------
     # Format tables for Google Sheets
     # --------------------------------------------------------
 
-    def to_sheet_values(table, first_index_name):
-        table = table.copy()
-        table.columns = pd.to_datetime(table.columns).strftime("%b %y")
-        table.index = table.index.set_names([first_index_name, "product"])
-        table = table.reset_index()
-
-        table = table.astype(object).where(pd.notna(table), "")
-        values = [table.columns.tolist(), *table.values.tolist()]
+    def dataframe_to_values(frame):
+        frame = frame.copy()
+        frame = frame.astype(object).where(pd.notna(frame), "")
+        values = [frame.columns.tolist(), *frame.values.tolist()]
 
         return [
             [
@@ -226,18 +518,23 @@ def run_eia_production():
             for row in values
         ]
 
-    country_values = to_sheet_values(country_table, "country_name")
-    group_values = to_sheet_values(groups_table, "group")
+    def indexed_table_to_values(table, first_index_name):
+        frame = table.copy()
+        frame.columns = pd.to_datetime(frame.columns).strftime("%b %y")
+        frame.index = frame.index.set_names([first_index_name, "product"])
+        frame = frame.reset_index()
+        return dataframe_to_values(frame)
+
+    country_values = indexed_table_to_values(country_table, "country_name")
+    group_values = indexed_table_to_values(csv_groups_table, "group")
+    steo_values = dataframe_to_values(steo_table)
 
     # --------------------------------------------------------
     # Authenticate to Google Sheets
     # --------------------------------------------------------
 
-    project_root = get_project_root()
     credentials_path = project_root / "Oauth_credentials.json"
     token_path = project_root / "Oauth_token.json"
-
-    load_dotenv(project_root / ".env")
 
     creds = None
     if token_path.exists():
@@ -271,8 +568,10 @@ def run_eia_production():
     )
 
     # --------------------------------------------------------
-    # Rename existing tabs and create the target tabs if needed
+    # Rename legacy tabs and create any missing target tabs
     # --------------------------------------------------------
+
+    tab_names = [country_tab, group_tab, steo_tab]
 
     metadata = sheets_service.spreadsheets().get(
         spreadsheetId=spreadsheet_id
@@ -321,12 +620,11 @@ def run_eia_production():
         for sheet in metadata.get("sheets", [])
     }
 
-    add_requests = []
-    for title in [country_tab, group_tab]:
-        if title not in existing_titles:
-            add_requests.append(
-                {"addSheet": {"properties": {"title": title}}}
-            )
+    add_requests = [
+        {"addSheet": {"properties": {"title": title}}}
+        for title in tab_names
+        if title not in existing_titles
+    ]
 
     if add_requests:
         sheets_service.spreadsheets().batchUpdate(
@@ -335,12 +633,13 @@ def run_eia_production():
         ).execute(num_retries=5)
 
     # --------------------------------------------------------
-    # Expand tabs to fit the tables
+    # Expand tabs to fit each table
     # --------------------------------------------------------
 
     tables = {
         country_tab: country_values,
         group_tab: group_values,
+        steo_tab: steo_values,
     }
 
     metadata = sheets_service.spreadsheets().get(
@@ -391,21 +690,21 @@ def run_eia_production():
         ).execute(num_retries=5)
 
     # --------------------------------------------------------
-    # Clear and upload both tabs in small batches
+    # Clear and upload each target tab in batches
     # --------------------------------------------------------
 
     def execute_with_retries(request_factory, label, attempts=5):
         for attempt in range(1, attempts + 1):
             try:
                 return request_factory().execute(num_retries=2)
-            except Exception:
+            except Exception as exc:
                 if attempt == attempts:
                     raise
 
                 wait_seconds = min(2**attempt, 30)
                 print(
-                    f"{label} failed on attempt {attempt}/{attempts}; "
-                    f"retrying in {wait_seconds} seconds..."
+                    f"{label} failed on attempt {attempt}/{attempts} "
+                    f"({exc}); retrying in {wait_seconds}s."
                 )
                 time.sleep(wait_seconds)
 
@@ -418,7 +717,7 @@ def run_eia_production():
             f"Clearing {tab_name}",
         )
 
-        batch_size = 25
+        batch_size = 50
 
         for start in range(0, len(values), batch_size):
             batch = values[start : start + batch_size]
@@ -440,10 +739,15 @@ def run_eia_production():
 
     write_sheet(country_tab, country_values)
     write_sheet(group_tab, group_values)
+    write_sheet(steo_tab, steo_values)
 
     print(
-        f"Done. {country_tab}: {len(country_values) - 1:,} rows; "
-        f"{group_tab}: {len(group_values) - 1:,} rows."
+        f"Done. CSV tabs: {country_tab} "
+        f"({len(country_values) - 1:,} rows), {group_tab} "
+        f"({len(group_values) - 1:,} rows). "
+        f"STEO tab: {steo_tab} ({len(steo_values) - 1:,} rows), "
+        f"from {last_csv_month.strftime('%b %Y')} through "
+        f"{last_steo_month.strftime('%b %Y')}."
     )
 
 
