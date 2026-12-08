@@ -175,7 +175,7 @@ def run_eia_stocks():
 
     tabs_to_create = [
         tab_name
-        for tab_name in ("eom_inventories", "US_spr")
+        for tab_name in ("_inventories", "US_spr")
         if tab_name not in existing_tabs
     ]
 
@@ -207,11 +207,11 @@ def run_eia_stocks():
 
         print(f"Updated {tab_name}: {len(values) - 1} data rows.")
 
-    replace_tab_values("eom_inventories", inventory_values)
+    replace_tab_values("oecd_inventories", inventory_values)
     replace_tab_values("US_spr", spr_values)
 
     print(
-        "Done. PASC_OECD_T3 and PASC_US are in eom_inventories; "
+        "Done. PASC_OECD_T3 and PASC_US are in oecd_inventories; "
         "COSQ_DRAW is in US_spr."
     )
 
