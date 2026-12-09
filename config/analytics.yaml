@@ -1,45 +1,21 @@
 metrics:
   volatility:
     source_layer: radj
-    roots:
-      - CL
-      - B
-      - HO
-      - RB
-    datasets:
-      - outright
-      - ts12
-      - ts26
+    roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    datasets: [outright, ts12, ts26]
 
   historical_var:
     source_layer: radj
-    roots:
-      - CL
-      - B
-      - HO
-      - RB
-    datasets:
-      - outright
-      - ts12
-      - ts26
+    roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    datasets: [outright, ts12, ts26]
 
 technical_indicators:
   source_layer: radj
-  roots:
-    - CL
-    - B
-    - HO
-    - RB
-  datasets:
-    - outright
-    - ts12
-    - ts26
+  roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+  datasets: [outright, ts12, ts26]
 
   sma:
-    periods:
-      - 5
-      - 10
-      - 20
+    periods: [5, 10, 20]
 
   macd:
     fast_period: 12
