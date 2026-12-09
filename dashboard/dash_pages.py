@@ -3,12 +3,27 @@ import streamlit as st
 
 def get_pages():
     return {
-        "Prices": [
+        "PDOs": [
             st.Page(
-                "pages/prices/px_ovw.py",
-                title="Overview",
-                icon=":material/monitoring:",
+                "pages/prices/pdo_brent.py",
+                title="Brent",
+                icon=":material/euro:",
+            ),
+            st.Page(
+                "pages/prices/pdo_wti.py",
+                title="WTI",
+                icon=":material/attach_money:",
                 default=True,
+            ),
+            st.Page(
+                "pages/prices/pdo_rbob.py",
+                title="RBOB",
+                icon=":material/local_gas_station:",
+            ),
+            st.Page(
+                "pages/prices/pdo_ulsd.py",
+                title="ULSD",
+                icon=":material/delivery_truck_speed:",
             ),
         ],
         "Supply & Demand": [
