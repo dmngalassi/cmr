@@ -4,9 +4,7 @@ import time
 import pandas as pd
 import requests
 from dotenv import load_dotenv
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 from utils.paths import get_project_root
@@ -36,11 +34,11 @@ def run_eia_stocks():
     if not api_key:
         raise ValueError("EIA_API_KEY was not found in the project .env file.")
 
-    credentials_path = project_root / "Oauth_credentials.json"
-    token_path = project_root / "Oauth_token.json"
-
+    credentials_path = project_root / "google_service_account.json"
     if not credentials_path.exists():
-        raise FileNotFoundError(f"Google OAuth credentials not found: {credentials_path}")
+        raise FileNotFoundError(
+            f"Google service account key not found: {credentials_path}"
+        )
 
     print("Pulling EIA inventory and US SPR data...")
     print(f"Date range: {START_PERIOD} to {END_PERIOD}")
@@ -65,7 +63,8 @@ def run_eia_stocks():
             ("length", "5000"),
         ]
 
-        response = None
+        rows = None
+
         for attempt in range(1, 4):
             try:
                 response = requests.get(
@@ -78,11 +77,15 @@ def run_eia_stocks():
                 payload = response.json()
 
                 if payload.get("error"):
-                    raise ValueError(f"EIA API error for {series_id}: {payload['error']}")
+                    raise ValueError(
+                        f"EIA API error for {series_id}: {payload['error']}"
+                    )
 
                 rows = payload.get("response", {}).get("data", [])
                 if not rows:
-                    raise ValueError(f"EIA returned no observations for {series_id}.")
+                    raise ValueError(
+                        f"EIA returned no observations for {series_id}."
+                    )
 
                 break
 
@@ -99,10 +102,14 @@ def run_eia_stocks():
 
         series_data = pd.DataFrame(rows)
         series_data["period"] = series_data["period"].astype(str)
-        series_data["value"] = pd.to_numeric(series_data["value"], errors="coerce")
+        series_data["value"] = pd.to_numeric(
+            series_data["value"],
+            errors="coerce",
+        )
         series_data = series_data.drop_duplicates("period", keep="last")
 
         observations[series_id] = series_data.set_index("period")["value"]
+
         unit_column = "units" if "units" in series_data.columns else "unit"
         units[series_id] = (
             str(series_data[unit_column].dropna().iloc[0])
@@ -113,19 +120,28 @@ def run_eia_stocks():
 
         print(f"  Received {len(series_data)} monthly observations.")
 
-    all_months = sorted(set().union(*(series.index for series in observations.values())))
+    all_months = sorted(
+        set().union(*(series.index for series in observations.values()))
+    )
     month_headers = [
         pd.to_datetime(month, format="%Y-%m").strftime("%b %y")
         for month in all_months
     ]
 
+    def sheet_value(value):
+        """Convert pandas/numpy values to values accepted by the Sheets API."""
+        if pd.isna(value):
+            return ""
+        return value.item() if hasattr(value, "item") else value
+
     # Inventory levels stay in the unit returned by EIA (normally million barrels).
     inventory_values = [
         ["name", "series_id", "unit", *month_headers]
     ]
+
     for series_id in ("PASC_OECD_T3", "PASC_US"):
         series = observations[series_id]
-        values = [series.get(month, "") for month in all_months]
+        values = [sheet_value(series.get(month, "")) for month in all_months]
         inventory_values.append(
             [SERIES[series_id], series_id, units[series_id], *values]
         )
@@ -134,39 +150,32 @@ def run_eia_stocks():
     spr_series = observations["COSQ_DRAW"]
     spr_values = [
         ["series_id", *month_headers],
-        ["COSQ_DRAW", *[spr_series.get(month, "") for month in all_months]],
+        [
+            "COSQ_DRAW",
+            *[
+                sheet_value(spr_series.get(month, ""))
+                for month in all_months
+            ],
+        ],
     ]
 
-    # Load or refresh the Google Sheets OAuth token.
-    credentials = None
-    if token_path.exists():
-        credentials = Credentials.from_authorized_user_file(
-            token_path,
-            scopes=SCOPES,
-        )
-
-    if credentials and credentials.expired and credentials.refresh_token:
-        credentials.refresh(GoogleAuthRequest())
-
-    if (
-        not credentials
-        or not credentials.valid
-        or not credentials.has_scopes(SCOPES)
-    ):
-        flow = InstalledAppFlow.from_client_secrets_file(
-            credentials_path,
-            SCOPES,
-        )
-        credentials = flow.run_local_server(port=0)
-
-    token_path.write_text(credentials.to_json(), encoding="utf-8")
-    sheets = build("sheets", "v4", credentials=credentials)
+    # Authenticate to Google Sheets with the service account.
+    credentials = service_account.Credentials.from_service_account_file(
+        credentials_path,
+        scopes=SCOPES,
+    )
+    sheets = build(
+        "sheets",
+        "v4",
+        credentials=credentials,
+        cache_discovery=False,
+    )
 
     # Create either target tab if it does not already exist.
     spreadsheet = sheets.spreadsheets().get(
         spreadsheetId=SPREADSHEET_ID,
         fields="sheets.properties.title",
-    ).execute()
+    ).execute(num_retries=5)
 
     existing_tabs = {
         item["properties"]["title"]
@@ -175,7 +184,7 @@ def run_eia_stocks():
 
     tabs_to_create = [
         tab_name
-        for tab_name in ("_inventories", "US_spr")
+        for tab_name in ("oecd_inventories", "US_spr")
         if tab_name not in existing_tabs
     ]
 
@@ -188,7 +197,7 @@ def run_eia_stocks():
                     for tab_name in tabs_to_create
                 ]
             },
-        ).execute()
+        ).execute(num_retries=5)
 
     def replace_tab_values(tab_name, values):
         # Clear cell values in this tab only; other tabs and formatting are preserved.
@@ -196,14 +205,14 @@ def run_eia_stocks():
             spreadsheetId=SPREADSHEET_ID,
             range=f"'{tab_name}'!A:ZZ",
             body={},
-        ).execute()
+        ).execute(num_retries=5)
 
         sheets.spreadsheets().values().update(
             spreadsheetId=SPREADSHEET_ID,
             range=f"'{tab_name}'!A1",
             valueInputOption="RAW",
             body={"values": values},
-        ).execute()
+        ).execute(num_retries=5)
 
         print(f"Updated {tab_name}: {len(values) - 1} data rows.")
 

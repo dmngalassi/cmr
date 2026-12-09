@@ -10,9 +10,7 @@ import time
 
 import pandas as pd
 import yaml
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 
@@ -59,9 +57,9 @@ def run_jodi_closing_stocks():
     config_path = project_root / "config" / "jodi.yaml"
     if not config_path.is_file():
         config_path = project_root / "jodi.yaml"
+
     env_path = project_root / ".env"
-    credentials_path = project_root / "Oauth_credentials.json"
-    token_path = project_root / "Oauth_token.json"
+    service_account_path = project_root / "google_service_account.json"
 
     def read_env_file(path):
         values = {}
@@ -77,15 +75,21 @@ def run_jodi_closing_stocks():
             if not match:
                 continue
             value = match.group(2).strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            if (
+                len(value) >= 2
+                and value[0] == value[-1]
+                and value[0] in ("'", '"')
+            ):
                 value = value[1:-1]
             values[match.group(1)] = value
         return values
 
-    def get_credentials():
+    def get_jodi_credentials():
         file_values = read_env_file(env_path)
         email = os.environ.get("JODI_EMAIL") or file_values.get("JODI_EMAIL")
-        password = os.environ.get("JODI_PASSWORD") or file_values.get("JODI_PASSWORD")
+        password = os.environ.get("JODI_PASSWORD") or file_values.get(
+            "JODI_PASSWORD"
+        )
         if not email or not password:
             raise RuntimeError(
                 "JODI credentials not found. Set JODI_EMAIL and JODI_PASSWORD "
@@ -102,11 +106,14 @@ def run_jodi_closing_stocks():
         flow_config = config.get("flows", {}).get(flow)
         if not flow_config:
             raise ValueError(f"JODI config does not define flow {flow}.")
+
         flow_tables = flow_config.get("table", [])
         if isinstance(flow_tables, str):
             flow_tables = [flow_tables]
         if "primary" not in flow_tables:
-            raise ValueError(f"JODI flow {flow} is not configured for primary data.")
+            raise ValueError(
+                f"JODI flow {flow} is not configured for primary data."
+            )
 
         for code in products:
             if code not in config.get("products", {}):
@@ -114,7 +121,9 @@ def run_jodi_closing_stocks():
 
         country_names = config.get("countries", {})
         if not isinstance(country_names, dict):
-            raise ValueError("jodi.yaml 'countries' must map country codes to names.")
+            raise ValueError(
+                "jodi.yaml 'countries' must map country codes to names."
+            )
         return country_names
 
     def get_last_completed_month():
@@ -126,7 +135,9 @@ def run_jodi_closing_stocks():
         return f"{year:04d}-{month:02d}"
 
     def get_jodi_token(email, password):
-        body = urlencode({"username": email, "password": password}).encode("utf-8")
+        body = urlencode(
+            {"username": email, "password": password}
+        ).encode("utf-8")
         request = Request(
             api + "/token",
             data=body,
@@ -140,13 +151,19 @@ def run_jodi_closing_stocks():
             with urlopen(request, timeout=60) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
-            raise RuntimeError(f"JODI authentication failed (HTTP {exc.code}).") from exc
+            raise RuntimeError(
+                f"JODI authentication failed (HTTP {exc.code})."
+            ) from exc
         except URLError as exc:
-            raise RuntimeError(f"Could not reach the JODI API: {exc.reason}") from exc
+            raise RuntimeError(
+                f"Could not reach the JODI API: {exc.reason}"
+            ) from exc
 
         token = payload.get("token")
         if not token:
-            raise RuntimeError("JODI authentication response did not contain a token.")
+            raise RuntimeError(
+                "JODI authentication response did not contain a token."
+            )
         return token
 
     def request_json(url, token, email, password):
@@ -165,10 +182,16 @@ def run_jodi_closing_stocks():
                 if exc.code == 401 and attempt == 0:
                     token = get_jodi_token(email, password)
                     continue
-                raise RuntimeError(f"JODI data request failed (HTTP {exc.code}).") from exc
+                raise RuntimeError(
+                    f"JODI data request failed (HTTP {exc.code})."
+                ) from exc
             except URLError as exc:
-                raise RuntimeError(f"JODI data request failed: {exc.reason}") from exc
-        raise RuntimeError("JODI data request failed after renewing authentication.")
+                raise RuntimeError(
+                    f"JODI data request failed: {exc.reason}"
+                ) from exc
+        raise RuntimeError(
+            "JODI data request failed after renewing authentication."
+        )
 
     def fetch_observations(email, password):
         date_to = get_last_completed_month()
@@ -200,7 +223,9 @@ def run_jodi_closing_stocks():
             raise RuntimeError("JODI returned no closing-stock observations.")
 
         frame = pd.DataFrame(observations)
-        required = {"country", "product", "flow", "unit", "date", "quantity"}
+        required = {
+            "country", "product", "flow", "unit", "date", "quantity"
+        }
         missing = required - set(frame.columns)
         if missing:
             raise RuntimeError(
@@ -217,25 +242,31 @@ def run_jodi_closing_stocks():
             raise RuntimeError(f"JODI returned no observations in {unit}.")
 
         frame["country_code"] = frame["country"].astype(str).str.upper()
-        unmapped_codes = sorted(set(frame["country_code"]) - set(country_names))
+        unmapped_codes = sorted(
+            set(frame["country_code"]) - set(country_names)
+        )
         if unmapped_codes:
             raise RuntimeError(
                 "JODI returned country codes missing from jodi.yaml: "
                 f"{unmapped_codes}. Add their names before aggregating."
             )
+
         frame["country_name"] = frame["country_code"].map(country_names)
         frame["product_name"] = frame["product"].map(products)
         frame["date"] = frame["date"].astype(str)
-        frame["quantity"] = pd.to_numeric(frame["quantity"], errors="coerce")
+        frame["quantity"] = pd.to_numeric(
+            frame["quantity"],
+            errors="coerce",
+        )
 
-        # Make a country-month table first, then enforce Total >= Crude Oil
-        # before either country rows or OECD/non-OECD aggregates are prepared.
+        # Enforce Total >= Crude Oil for each country and month.
         country_month = frame.pivot_table(
             index=["country_code", "country_name", "date"],
             columns="product",
             values="quantity",
             aggfunc="last",
         )
+
         for product_code in products:
             if product_code not in country_month.columns:
                 country_month[product_code] = float("nan")
@@ -304,7 +335,10 @@ def run_jodi_closing_stocks():
                     country_name,
                     product_name,
                     "kbbl",
-                    *["" if pd.isna(value) else float(value) for value in row],
+                    *[
+                        "" if pd.isna(value) else float(value)
+                        for value in row
+                    ],
                 ]
             )
 
@@ -314,40 +348,32 @@ def run_jodi_closing_stocks():
                     group_name,
                     product_name,
                     "kbbl",
-                    *["" if pd.isna(value) else float(value) for value in row],
+                    *[
+                        "" if pd.isna(value) else float(value)
+                        for value in row
+                    ],
                 ]
             )
+
         return values, months, filled_total_count
 
     def get_sheets_service():
-        if not credentials_path.is_file():
+        if not service_account_path.is_file():
             raise FileNotFoundError(
-                f"Google OAuth credentials not found: {credentials_path}"
+                "Google service account key not found: "
+                f"{service_account_path}"
             )
 
-        credentials = None
-        if token_path.is_file():
-            credentials = Credentials.from_authorized_user_file(
-                token_path,
-                scopes=scopes,
-            )
-
-        if credentials and credentials.expired and credentials.refresh_token:
-            credentials.refresh(GoogleAuthRequest())
-
-        if (
-            not credentials
-            or not credentials.valid
-            or not credentials.has_scopes(scopes)
-        ):
-            flow_auth = InstalledAppFlow.from_client_secrets_file(
-                credentials_path,
-                scopes,
-            )
-            credentials = flow_auth.run_local_server(port=0)
-
-        token_path.write_text(credentials.to_json(), encoding="utf-8")
-        return build("sheets", "v4", credentials=credentials)
+        credentials = service_account.Credentials.from_service_account_file(
+            service_account_path,
+            scopes=scopes,
+        )
+        return build(
+            "sheets",
+            "v4",
+            credentials=credentials,
+            cache_discovery=False,
+        )
 
     def column_letter(column_number):
         letters = ""
@@ -360,7 +386,10 @@ def run_jodi_closing_stocks():
         sheets = get_sheets_service()
         spreadsheet = sheets.spreadsheets().get(
             spreadsheetId=spreadsheet_id,
-            fields="sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))",
+            fields=(
+                "sheets.properties("
+                "sheetId,title,gridProperties(rowCount,columnCount))"
+            ),
         ).execute()
 
         sheet = next(
@@ -374,6 +403,7 @@ def run_jodi_closing_stocks():
 
         required_rows = len(values)
         required_columns = max(len(row) for row in values)
+
         if sheet is None:
             result = sheets.spreadsheets().batchUpdate(
                 spreadsheetId=spreadsheet_id,
@@ -385,7 +415,10 @@ def run_jodi_closing_stocks():
                                     "title": sheet_name,
                                     "gridProperties": {
                                         "rowCount": max(1000, required_rows),
-                                        "columnCount": max(26, required_columns),
+                                        "columnCount": max(
+                                            26,
+                                            required_columns,
+                                        ),
                                     },
                                 }
                             }
@@ -393,14 +426,19 @@ def run_jodi_closing_stocks():
                     ]
                 },
             ).execute()
-            sheet_id = result["replies"][0]["addSheet"]["properties"]["sheetId"]
+            sheet_id = result["replies"][0]["addSheet"]["properties"][
+                "sheetId"
+            ]
             row_count = max(1000, required_rows)
             column_count = max(26, required_columns)
         else:
             sheet_id = sheet["sheetId"]
             grid = sheet.get("gridProperties", {})
             row_count = max(grid.get("rowCount", 1000), required_rows)
-            column_count = max(grid.get("columnCount", 26), required_columns)
+            column_count = max(
+                grid.get("columnCount", 26),
+                required_columns,
+            )
             sheets.spreadsheets().batchUpdate(
                 spreadsheetId=spreadsheet_id,
                 body={
@@ -414,14 +452,17 @@ def run_jodi_closing_stocks():
                                         "columnCount": column_count,
                                     },
                                 },
-                                "fields": "gridProperties.rowCount,gridProperties.columnCount",
+                                "fields": (
+                                    "gridProperties.rowCount,"
+                                    "gridProperties.columnCount"
+                                ),
                             }
                         }
                     ]
                 },
             ).execute()
 
-        # Clear values in this tab only; existing formatting and other tabs remain.
+        # Clear values in this tab only; formatting and other tabs remain.
         clear_range = (
             f"'{sheet_name}'!A1:"
             f"{column_letter(column_count)}{row_count}"
@@ -440,7 +481,7 @@ def run_jodi_closing_stocks():
 
     print("Pull JODI primary closing stocks...")
     country_names = load_country_names()
-    email, password = get_credentials()
+    email, password = get_jodi_credentials()
     observations, date_to = fetch_observations(email, password)
 
     print("Prepare country/product-by-month table...")
@@ -453,11 +494,12 @@ def run_jodi_closing_stocks():
     print("-------------------------------------------------")
     print(
         f"Wrote {len(values) - 1:,} country/product rows to '{sheet_name}' "
-        f"for {months[0]} through {months[-1]} ({unit}; API queried through {date_to})."
+        f"for {months[0]} through {months[-1]} "
+        f"({unit}; API queried through {date_to})."
     )
     print(
-        "Total-stock values raised to crude stocks when missing, zero, or lower: "
-        f"{filled_total_count:,}."
+        "Total-stock values raised to crude stocks when missing, zero, or "
+        f"lower: {filled_total_count:,}."
     )
     print("Missing country-month observations remain blank, not zero.")
     print("JODI closing-stocks fetch completed.")

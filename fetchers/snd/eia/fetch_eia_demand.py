@@ -5,10 +5,8 @@ import httplib2
 import pandas as pd
 import requests
 from dotenv import load_dotenv
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2.credentials import Credentials
+from google.oauth2 import service_account
 from google_auth_httplib2 import AuthorizedHttp
-from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 from utils.paths import get_project_root
@@ -145,7 +143,10 @@ def run_eia_demand():
         format="%Y-%m",
         errors="coerce",
     )
-    demand_df["value"] = pd.to_numeric(demand_df["value"], errors="coerce")
+    demand_df["value"] = pd.to_numeric(
+        demand_df["value"],
+        errors="coerce",
+    )
 
     # STEO PATC values are in million barrels per day.
     # Convert to thousand barrels per day (kbd), matching production.
@@ -192,33 +193,20 @@ def run_eia_demand():
     )
 
     # --------------------------------------------------------
-    # Authenticate to Google Sheets
+    # Authenticate to Google Sheets with the service account
     # --------------------------------------------------------
 
+    credentials_path = project_root / "google_service_account.json"
+    if not credentials_path.exists():
+        raise FileNotFoundError(
+            f"Service account key not found: {credentials_path}"
+        )
+
     scopes = ["https://www.googleapis.com/auth/spreadsheets"]
-    credentials_path = project_root / "Oauth_credentials.json"
-    token_path = project_root / "Oauth_token.json"
-
-    creds = None
-    if token_path.exists():
-        creds = Credentials.from_authorized_user_file(token_path, scopes)
-
-    if not creds or not creds.valid or not creds.has_scopes(scopes):
-        if (
-            creds
-            and creds.expired
-            and creds.refresh_token
-            and creds.has_scopes(scopes)
-        ):
-            creds.refresh(GoogleAuthRequest())
-        else:
-            flow = InstalledAppFlow.from_client_secrets_file(
-                credentials_path,
-                scopes,
-            )
-            creds = flow.run_local_server(port=0)
-
-        token_path.write_text(creds.to_json(), encoding="utf-8")
+    creds = service_account.Credentials.from_service_account_file(
+        credentials_path,
+        scopes=scopes,
+    )
 
     sheets_service = build(
         "sheets",
