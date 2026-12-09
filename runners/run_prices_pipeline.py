@@ -24,16 +24,16 @@ def run_main_prices_pipeline():
         run_stdize_finzdata()
         print("-------------------------------------------------")
 
-        print("Calculate time spreads...")
-        run_time_spreads()
-        print("-------------------------------------------------")
-
         print("Calculate locational spreads...")
         run_geo_spreads()
         print("-------------------------------------------------")
 
         print("Calculate crack spreads...")
         run_crack_spreads()
+        print("-------------------------------------------------")
+        
+        print("Calculate time spreads...")
+        run_time_spreads()
         print("-------------------------------------------------")
 
         print("Adjust for roll...")

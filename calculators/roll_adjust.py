@@ -28,16 +28,71 @@ ROLL_BUSINESS_DAYS_BEFORE_LTD = 3
 
 
 def run_roll_adjust():
-    """Roll-adjust configured tickers' outright and time-spread data."""
-    with (get_config_root() / "expiry.yaml").open(
-        encoding="utf-8"
-    ) as file:
+    """Roll-adjust primitive futures and configured synthetic spreads."""
+    with (get_config_root() / "expiry.yaml").open(encoding="utf-8") as file:
         expiry_config = yaml.safe_load(file)
+
+    with (get_config_root() / "spreads.yaml").open(encoding="utf-8") as file:
+        spreads_config = yaml.safe_load(file)
 
     tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
 
-    for ticker, ticker_expiries in expiry_config.items():
+    # Normalize the primitive futures expiry calendars.
+    ticker_expiries = {
+        ticker: {
+            str(matkey).zfill(6): pd.Timestamp(expiry).normalize()
+            for matkey, expiry in expiries.items()
+        }
+        for ticker, expiries in expiry_config.items()
+    }
+
+    # Build synthetic spread calendars from the component leg calendars.
+    for section in ("locational_spreads", "crack_spreads"):
+        for spread_name, spread_config in spreads_config.get(section, {}).items():
+            roll_rule = spread_config.get("roll_expiry")
+            if roll_rule != "earliest_leg":
+                raise ValueError(
+                    f"{spread_name}: expected roll_expiry='earliest_leg', "
+                    f"found {roll_rule!r}."
+                )
+
+            if spread_config.get("align_by") != "matkey":
+                raise ValueError(
+                    f"{spread_name}: roll adjustment currently requires "
+                    "align_by='matkey'."
+                )
+
+            legs = list(spread_config["legs"])
+            if len(legs) != 2:
+                raise ValueError(
+                    f"{spread_name} must have exactly two legs; found {len(legs)}."
+                )
+
+            missing_roots = [
+                root for root in legs if root not in ticker_expiries
+            ]
+            if missing_roots:
+                raise ValueError(
+                    f"{spread_name}: no expiry calendar found for "
+                    f"component roots {missing_roots}."
+                )
+
+            common_matkeys = set.intersection(
+                *(set(ticker_expiries[root]) for root in legs)
+            )
+            if not common_matkeys:
+                raise ValueError(
+                    f"{spread_name}: component legs have no common maturities "
+                    "in expiry.yaml."
+                )
+
+            ticker_expiries[spread_name] = {
+                matkey: min(ticker_expiries[root][matkey] for root in legs)
+                for matkey in common_matkeys
+            }
+
+    for ticker, expiries in ticker_expiries.items():
         print(f"\nRoll-adjusting {ticker}...")
 
         fixed_root = tickers_root / ticker / "px" / "fixed"
@@ -63,6 +118,10 @@ def run_roll_adjust():
                     f"{input_path} is missing columns: {missing_columns}"
                 )
 
+            if fixed.empty:
+                print(f"{ticker} {data_type}: no rows to process.")
+                continue
+
             data = fixed.copy()
             data["_date"] = pd.to_datetime(
                 data["valuedate"],
@@ -87,10 +146,12 @@ def run_roll_adjust():
                     f"{input_path} contains duplicate valuedate/matkey rows."
                 )
 
-            expiries = {
-                str(matkey).zfill(6): pd.Timestamp(expiry).normalize()
-                for matkey, expiry in ticker_expiries.items()
-            }
+            missing_expiries = sorted(set(data["_matkey"]) - set(expiries))
+            if missing_expiries:
+                raise ValueError(
+                    f"{input_path} has maturities without expiry dates: "
+                    f"{missing_expiries}"
+                )
 
             # Group each day's fixed curve by maturity.
             daily_data = {
@@ -107,12 +168,11 @@ def run_roll_adjust():
                 continue
 
             latest_data_date = trading_dates[-1]
-
-            # For each maturity, identify the roll date as the third weekday
-            # before LTD. If prices for both maturities are unavailable that
-            # day, use the latest earlier date where both are available.
             roll_events = {}
 
+            # Find the roll date for each maturity: three weekdays before LTD.
+            # If a paired observation is unavailable then, use the latest
+            # earlier date on which both outgoing and incoming prices exist.
             for outgoing_matkey, last_trade_date in expiries.items():
                 scheduled_date = pd.Timestamp(last_trade_date).normalize()
                 weekdays_counted = 0
@@ -122,7 +182,6 @@ def run_roll_adjust():
                     if scheduled_date.weekday() < 5:
                         weekdays_counted += 1
 
-                # This expiry is beyond the data currently available.
                 if scheduled_date > latest_data_date:
                     continue
 
@@ -136,9 +195,9 @@ def run_roll_adjust():
                 for roll_date in reversed(candidate_dates):
                     day = daily_data[roll_date]
 
+                    outgoing_row = day.loc[outgoing_matkey]
                     later_maturities = day.loc[
-                        day["_maturity_date"]
-                        > day.loc[outgoing_matkey, "_maturity_date"]
+                        day["_maturity_date"] > outgoing_row["_maturity_date"]
                     ].sort_values("_maturity_date")
 
                     if later_maturities.empty:
@@ -146,7 +205,7 @@ def run_roll_adjust():
 
                     incoming_row = later_maturities.iloc[0]
                     incoming_matkey = incoming_row["_matkey"]
-                    outgoing_value = day.loc[outgoing_matkey, "_value"]
+                    outgoing_value = outgoing_row["_value"]
                     incoming_value = incoming_row["_value"]
 
                     if pd.isna(outgoing_value) or pd.isna(incoming_value):
@@ -196,8 +255,8 @@ def run_roll_adjust():
                     day = daily_data[valuedate]
                     event = roll_events.get(current_matkey)
 
-                    # Switch to the incoming maturity on the selected roll
-                    # date; apply its price gap to all earlier observations.
+                    # Switch to the incoming maturity on the roll date, and
+                    # apply its price gap to all earlier observations.
                     if event and valuedate == event["roll_date"]:
                         for record in series_records:
                             record["value"] = round(
@@ -239,7 +298,6 @@ def run_roll_adjust():
             if not adjusted.empty:
                 adjusted["mseries"] = adjusted["mseries"].astype(int)
                 adjusted["value"] = adjusted["value"].astype(float)
-
                 adjusted["_sort_date"] = pd.to_datetime(
                     adjusted["valuedate"],
                     format="%d-%m-%Y",
