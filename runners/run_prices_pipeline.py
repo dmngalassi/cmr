@@ -3,6 +3,8 @@ from time import perf_counter
 from fetchers.prices.fetch_finzdata import run_fetch_finzdata
 from standardizers.stdize_finzdata import run_stdize_finzdata
 from calculators.time_spreads import run_time_spreads
+from calculators.geo_spreads import run_geo_spreads
+from calculators.crack_spreads import run_crack_spreads
 from calculators.roll_adjust import run_roll_adjust
 from analytics.var_vol import run_rolling_var_vol_calc
 from analytics.technicals import run_technicals_calc
@@ -24,6 +26,14 @@ def run_main_prices_pipeline():
 
         print("Calculate time spreads...")
         run_time_spreads()
+        print("-------------------------------------------------")
+
+        print("Calculate locational spreads...")
+        run_geo_spreads()
+        print("-------------------------------------------------")
+
+        print("Calculate crack spreads...")
+        run_crack_spreads()
         print("-------------------------------------------------")
 
         print("Adjust for roll...")

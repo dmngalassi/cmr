@@ -1,0 +1,48 @@
+time_spreads:
+  ts12:
+    tickers: [CL, B, HO, RB]
+    method: sliding_mseries
+    near_start: 1
+    far_start: 2
+
+  ts26:
+    tickers: [CL, B, HO, RB]
+    method: sliding_mseries
+    near_start: 2
+    far_start: 6
+
+  tsJJ:
+    tickers: [CL, B, HO, RB]
+    method: calendar_month
+    month: 6
+
+  tsDD:
+    tickers: [CL, B, HO, RB]
+    method: calendar_month
+    month: 12
+
+locational_spreads:
+  B_CL:
+    legs:
+      B: 1
+      CL: -1
+    uom: USD/bbl
+    align_by: matkey
+    roll_expiry: earliest_leg
+
+crack_spreads:
+  RB_CL:
+    legs:
+      RB: 42
+      CL: -1
+    uom: USD/bbl
+    align_by: matkey
+    roll_expiry: earliest_leg
+
+  HO_CL:
+    legs:
+      HO: 42
+      CL: -1
+    uom: USD/bbl
+    align_by: matkey
+    roll_expiry: earliest_leg

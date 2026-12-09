@@ -106,7 +106,7 @@ def calculate_time_spreads(
 
         else:
             raise ValueError(
-                f"{spread_name}: unsupported method {method!r} in timespreads.yaml."
+                f"{spread_name}: unsupported method {method!r} in spreads.yaml."
             )
 
         for spread_mseries, near, far in pairs:
@@ -160,10 +160,10 @@ def calculate_time_spreads(
 
 
 def run_time_spreads():
-    with (get_config_root() / "timespreads.yaml").open(
+    with (get_config_root() / "spreads.yaml").open(
         encoding="utf-8"
     ) as file:
-        spreads_config = yaml.safe_load(file)["spreads"]
+        spreads_config = yaml.safe_load(file)["time_spreads"]
 
     tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
