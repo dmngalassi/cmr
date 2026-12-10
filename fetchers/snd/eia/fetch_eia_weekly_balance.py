@@ -283,57 +283,122 @@ def _wide_series_candidates(frame: pd.DataFrame, item: dict):
     return candidates
 
 
-def _extract_series_from_workbook(workbook_path: Path, config_series: list[dict]):
-    excel = pd.ExcelFile(workbook_path)
-    try:
-        sheet_names = list(excel.sheet_names)
-        sheets = {
-            sheet_name: excel.parse(
-                sheet_name=sheet_name,
-                header=None,
-                dtype=object,
+def _extract_data2_series(frame: pd.DataFrame, item: dict):
+    """Read a series from the exact EIA sourcekey column in Table 1 Data 2."""
+    sourcekey_row = next(
+        (
+            row_index
+            for row_index in range(len(frame))
+            if any(
+                _normalise_text(value) == "sourcekey"
+                for value in frame.iloc[row_index].tolist()
             )
-            for sheet_name in sheet_names
-        }
-    finally:
-        excel.close()
+        ),
+        None,
+    )
+    if sourcekey_row is None:
+        return None
 
+    series_id = str(item["series_id"]).strip()
+    series_columns = [
+        column_index
+        for column_index, value in enumerate(frame.iloc[sourcekey_row].tolist())
+        if str(value).strip() == series_id
+    ]
+    if not series_columns:
+        return None
+    if len(series_columns) > 1:
+        raise ValueError(
+            f"Series ID {series_id} appears multiple times in EIA Data 2."
+        )
+
+    date_header = next(
+        (
+            (row_index, column_index)
+            for row_index in range(sourcekey_row + 1, min(sourcekey_row + 5, len(frame)))
+            for column_index, value in enumerate(frame.iloc[row_index].tolist())
+            if _normalise_text(value) == "date"
+        ),
+        None,
+    )
+    if date_header is None:
+        raise ValueError("Could not find the Date header in EIA Table 1 Data 2.")
+
+    date_row, date_column = date_header
+    value_column = series_columns[0]
+    records = []
+    for row_index in range(date_row + 1, len(frame)):
+        week = _parse_date(frame.iat[row_index, date_column])
+        if week is None:
+            continue
+        records.append((week, _number(frame.iat[row_index, value_column])))
+
+    if not records:
+        raise ValueError(f"No dated Data 2 observations found for {series_id}.")
+
+    values = pd.Series(
+        [value for _, value in records],
+        index=pd.DatetimeIndex([week for week, _ in records]),
+        dtype="float64",
+    )
+    return values.groupby(level=0).last().sort_index()
+
+
+def _extract_series_from_workbook(workbook_path: Path, config_series: list[dict]):
+    with pd.ExcelFile(workbook_path) as excel:
+        sheet_names = list(excel.sheet_names)
+    sheets = {
+        sheet_name: pd.read_excel(
+            workbook_path,
+            sheet_name=sheet_name,
+            header=None,
+            dtype=object,
+        )
+        for sheet_name in sheet_names
+    }
+
+    data2 = sheets.get("Data 2")
     extracted = {}
     for item in config_series:
-        candidates = []
-        for sheet_name, frame in sheets.items():
-            long_series = _long_table_series(frame, item)
-            if long_series is not None and not long_series.empty:
-                candidates.append(
-                    (
-                        100 + long_series.notna().sum(),
-                        list(zip(long_series.index, long_series.to_numpy())),
-                        f"{sheet_name}:long",
+        # Prefer exact source keys in Data 2; fuzzy label matching can confuse
+        # similarly named series such as product imports and exports.
+        values = _extract_data2_series(data2, item) if data2 is not None else None
+        source = "Data 2:series-id"
+
+        if values is None:
+            candidates = []
+            for sheet_name, frame in sheets.items():
+                long_series = _long_table_series(frame, item)
+                if long_series is not None and not long_series.empty:
+                    candidates.append(
+                        (
+                            100 + long_series.notna().sum(),
+                            list(zip(long_series.index, long_series.to_numpy())),
+                            f"{sheet_name}:long",
+                        )
                     )
-                )
-            for score, observations, orientation in _wide_series_candidates(frame, item):
-                candidates.append(
-                    (score, observations, f"{sheet_name}:{orientation}")
+                for score, observations, orientation in _wide_series_candidates(
+                    frame, item
+                ):
+                    candidates.append(
+                        (score, observations, f"{sheet_name}:{orientation}")
+                    )
+
+            if not candidates:
+                raise ValueError(
+                    "Could not locate configured series in the EIA Table 1 workbook. "
+                    f"Series: {item['series_id']} ({item['original_series_name']}). "
+                    f"Workbook sheets: {sheet_names}."
                 )
 
-        if not candidates:
-            sheet_previews = {
-                name: frame.head(5).iloc[:, :8].fillna("").values.tolist()
-                for name, frame in sheets.items()
-            }
-            raise ValueError(
-                "Could not locate configured series in the EIA Table 1 workbook. "
-                f"Series: {item['series_id']} ({item['original_series_name']}). "
-                f"Workbook sheets: {sheet_names}. Preview: {sheet_previews}"
+            _, observations, source = max(candidates, key=lambda candidate: candidate[0])
+            values = pd.Series(
+                [_number(value) for _, value in observations],
+                index=pd.DatetimeIndex([week for week, _ in observations]),
+                dtype="float64",
             )
+            values = values[~values.index.isna()].groupby(level=0).last().sort_index()
 
-        _, observations, source = max(candidates, key=lambda candidate: candidate[0])
-        values = pd.Series(
-            [_number(value) for _, value in observations],
-            index=pd.DatetimeIndex([week for week, _ in observations]),
-            dtype="float64",
-        )
-        values = values[~values.index.isna()].groupby(level=0).last().sort_index()
         if values.empty:
             raise ValueError(f"No dated observations found for {item['series_id']}.")
         extracted[item["series_id"]] = values
@@ -392,8 +457,8 @@ def _write_parquet_files(
 
     for dataset, rows in grouped_rows.items():
         frame = pd.DataFrame(rows)
-        frame.sort_values(["valuedate", "name"], inplace=True)
-        frame.set_index("valuedate", inplace=True)
+        frame = frame.sort_values(["valuedate", "name"])
+        frame = frame.set_index("valuedate")
         path = weekly_root / f"{dataset}.parquet"
         frame.to_parquet(path)
         print(f"Saved {len(frame):,} rows to {path}")
