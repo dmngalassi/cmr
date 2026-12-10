@@ -1,0 +1,122 @@
+# EIA Weekly Petroleum Status Report series used for the national U.S. balances.
+# dataset selects the local Parquet file. balances selects Google Sheet tabs.
+# Balance-sheet signs are applied only when presenting a series in a balance;
+# Parquet retains the value as reported by EIA.
+google_spreadsheet_id: 1MrovYHwldIS5PLOpiov5Lvg1XFdmC3kmpxC7VxL9vL4
+
+weekly_data:
+  - original_series_name: Weekly U.S. Field Production of Crude Oil (thousand barrels per day)
+    series_id: WCRFPUS2
+    name: crude_production
+    dataset: production
+    product: crude
+    balances: [crude]
+
+  - original_series_name: Weekly U.S. Imports of Crude Oil (thousand barrels per day)
+    series_id: WCRIMUS2
+    name: crude_imports
+    dataset: flows
+    product: crude
+    balances: [crude]
+
+  - original_series_name: Weekly U.S. Exports of Crude Oil (thousand barrels per day)
+    series_id: WCREXUS2
+    name: crude_exports
+    dataset: flows
+    product: crude
+    balances: [crude]
+
+  - original_series_name: Weekly U.S. Crude Oil SPR Stock Change (thousand barrels per day)
+    series_id: WCSSCUS2
+    name: crude_spr_stock_change
+    dataset: stock_change
+    product: crude
+    balances: [crude]
+
+  - original_series_name: Weekly U.S. Crude Oil Stock Change Excluding SPR (thousand barrels per day)
+    series_id: WCESCUS2
+    name: crude_commercial_stock_change
+    dataset: stock_change
+    product: crude
+    balances: [crude]
+
+  - original_series_name: Weekly U.S. Unaccounted for Crude Oil (thousand barrels per day)
+    series_id: WCRAUUS2
+    name: crude_adjustment
+    dataset: adjustments
+    product: crude
+    balances: [crude]
+
+  - original_series_name: Weekly U.S. Refiner Net Input of Crude Oil (thousand barrels per day)
+    series_id: WCRRIUS2
+    name: crude_refinery_input
+    dataset: refinery_runs
+    product: crude
+    balances: [crude, total_products]
+
+  - original_series_name: Weekly U.S. Transfers to Crude Oil Supply of Crude Oil (thousand barrels per day)
+    series_id: W_EPC0_TVP_NUS_MBBLD
+    name: transfer_to_crude
+    dataset: transfers
+    from_product: total_products
+    to_product: crude
+    balances: [crude, total_products]
+    balance_signs:
+      crude: 1
+      total_products: -1
+
+  - original_series_name: Weekly U.S. Production of Natural Gas Plant Liquids (thousand barrels per day)
+    series_id: W_EPL0_YPG_NUS_MBBLD
+    name: ngl_production
+    dataset: production
+    product: total_products
+    balances: [total_products]
+
+  - original_series_name: Weekly U.S. Net Production of Oxygenates and Renewable Fuels (thousand barrels per day)
+    series_id: W_EPOOXR_YPT_NUS_MBBLD
+    name: renewable_oxygenate_production
+    dataset: production
+    product: total_products
+    balances: [total_products]
+
+  - original_series_name: Weekly U.S. Refiner and Blender Processing Gain (thousand barrels per day)
+    series_id: WPGNPUS2
+    name: processing_gain
+    dataset: production
+    product: total_products
+    balances: [total_products]
+
+  - original_series_name: Weekly U.S. Imports of Total Petroleum Products (thousand barrels per day)
+    series_id: WRPIMUS2
+    name: product_imports
+    dataset: flows
+    product: total_products
+    balances: [total_products]
+
+  - original_series_name: Weekly U.S. Exports of Total Petroleum Products (thousand barrels per day)
+    series_id: WRPEXUS2
+    name: product_exports
+    dataset: flows
+    product: total_products
+    balances: [total_products]
+
+  - original_series_name: Weekly U.S. Total Petroleum Products Stock Change (thousand barrels per day)
+    series_id: WPESCUS2
+    name: product_stock_change
+    dataset: stock_change
+    product: total_products
+    balances: [total_products]
+
+  - original_series_name: Weekly U.S. Supply Adjustment of Total Petroleum (Excluding Crude Oil) (thousand barrels per day)
+    series_id: W_EPP0_VUA_NUS_MBBLD
+    name: product_adjustment
+    dataset: adjustments
+    product: total_products
+    balances: [total_products]
+
+  - original_series_name: Weekly U.S. Product Supplied of Petroleum Products (thousand barrels per day)
+    series_id: WRPUPUS2
+    name: total_product_supplied
+    dataset: product_supplied
+    product: total_products
+    balances: [total_products]
