@@ -9,7 +9,7 @@ from google.oauth2 import service_account
 from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.discovery import build
 
-from utils.paths import get_project_root
+from utils.paths import get_data_root, get_project_root
 
 
 def run_eia_demand():
@@ -161,6 +161,37 @@ def run_eia_demand():
             "Duplicate series/month observations found. "
             "Inspect the pulled demand data before pivoting."
         )
+
+    # Save the pulled demand observations in long format.
+    demand_local = demand_df[
+    ["period", "country_name", "seriesId", "value"]
+    ].rename(
+        columns={
+            "period": "valuedate",
+            "country_name": "name",
+            "seriesId": "series_id",
+        }
+    )
+
+    demand_local["product"] = "total petroleum and other liquids"
+    demand_local["uom"] = "kbd"
+
+    demand_local = demand_local[
+        ["valuedate", "name", "series_id", "product", "value", "uom"]
+    ].sort_values(
+        ["valuedate", "name"],
+        kind="stable",
+    ).set_index("valuedate")
+
+    demand_path = get_data_root() / "eia" / "monthly" / "demand.parquet"
+    demand_path.parent.mkdir(parents=True, exist_ok=True)
+    demand_local.to_parquet(
+        demand_path,
+        engine="pyarrow",
+        index=True,
+    )
+
+    print(f"Saved {len(demand_local):,} demand observations to {demand_path}.")
 
     demand_table = demand_df.pivot(
         index="country_name",

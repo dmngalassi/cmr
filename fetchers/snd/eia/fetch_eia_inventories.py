@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
-from utils.paths import get_project_root
+from utils.paths import get_data_root, get_project_root
 
 
 SPREADSHEET_ID = "1cQ_4yhqwdVGr5W4PeI3pLleDtHPnE7JUMyb-6fwkYGY"
@@ -25,9 +25,10 @@ SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 
 
 def run_eia_stocks():
-    """Pull EIA inventory and US SPR series into their existing Google Sheets tabs."""
+    """Pull EIA inventory and US SPR data to Parquet and Google Sheets."""
 
     project_root = get_project_root()
+    data_root = get_data_root()
     load_dotenv(project_root / ".env")
 
     api_key = os.getenv("EIA_API_KEY")
@@ -134,7 +135,8 @@ def run_eia_stocks():
             return ""
         return value.item() if hasattr(value, "item") else value
 
-    # Inventory levels stay in the unit returned by EIA (normally million barrels).
+    # Prepare the Google Sheets inventory table.
+    # Inventory levels remain in the unit returned by EIA.
     inventory_values = [
         ["name", "series_id", "unit", *month_headers]
     ]
@@ -146,7 +148,7 @@ def run_eia_stocks():
             [SERIES[series_id], series_id, units[series_id], *values]
         )
 
-    # Keep the existing US_spr tab and its one-series, month-across-columns layout.
+    # Prepare the existing US_spr layout.
     spr_series = observations["COSQ_DRAW"]
     spr_values = [
         ["series_id", *month_headers],
@@ -159,7 +161,84 @@ def run_eia_stocks():
         ],
     ]
 
-    # Authenticate to Google Sheets with the service account.
+    # --------------------------------------------------------
+    # Save local Parquet files
+    # --------------------------------------------------------
+
+    def make_long_table(series_ids):
+        frames = []
+
+        for series_id in series_ids:
+            series_frame = (
+                observations[series_id]
+                .rename("value")
+                .rename_axis("period")
+                .reset_index()
+            )
+
+            series_frame["valuedate"] = (
+                pd.to_datetime(
+                    series_frame["period"],
+                    format="%Y-%m",
+                )
+                .dt.to_period("M")
+                .dt.to_timestamp()
+            )
+            series_frame["name"] = SERIES[series_id]
+            series_frame["series_id"] = series_id
+            series_frame["unit"] = units[series_id]
+
+            frames.append(
+                series_frame[
+                    ["valuedate", "name", "series_id", "unit", "value"]
+                ]
+            )
+
+        result = pd.concat(frames, ignore_index=True)
+        result = result.sort_values(
+            ["valuedate", "series_id"],
+            kind="stable",
+        )
+        return result.set_index("valuedate")
+
+    eia_root = data_root / "eia"
+
+    inventory_table = make_long_table(["PASC_OECD_T3", "PASC_US"])
+    inventory_table.insert(
+        0,
+        "product",
+        "total petroleum and other liquids",
+    )
+
+    commercial_inventories_path = (
+        eia_root / "monthly" / "commercial_inventories.parquet"
+    )
+    commercial_inventories_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+    inventory_table.to_parquet(
+        commercial_inventories_path,
+        engine="pyarrow",
+        index=True,
+    )
+
+    spr_table = make_long_table(["COSQ_DRAW"])
+    spr_table.insert(0, "product", "crude oil")
+
+    spr_path = eia_root / "monthly" / "crude_oil_us_spr_release.parquet"
+    spr_path.parent.mkdir(parents=True, exist_ok=True)
+    spr_table.to_parquet(
+        spr_path,
+        engine="pyarrow",
+        index=True,
+    )
+
+    print(f"Saved SPR data to {spr_path}")
+    # --------------------------------------------------------
+    # Authenticate to Google Sheets with the service account
+    # --------------------------------------------------------
+
     credentials = service_account.Credentials.from_service_account_file(
         credentials_path,
         scopes=SCOPES,
@@ -200,7 +279,7 @@ def run_eia_stocks():
         ).execute(num_retries=5)
 
     def replace_tab_values(tab_name, values):
-        # Clear cell values in this tab only; other tabs and formatting are preserved.
+        # Clear this tab's cell values only; other tabs and formatting are preserved.
         sheets.spreadsheets().values().clear(
             spreadsheetId=SPREADSHEET_ID,
             range=f"'{tab_name}'!A:ZZ",

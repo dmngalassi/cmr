@@ -1,6 +1,6 @@
 import os
 import time
-
+from pathlib import Path
 import httplib2
 import pandas as pd
 import requests
@@ -491,6 +491,118 @@ def run_eia_production():
         + ["OPEC", "nonOPEC", "OPEC+"]
     )
     steo_wide = steo_wide.reindex(steo_row_order)
+
+    # --------------------------------------------------------
+    # Prepare and save the combined local production dataset
+    # --------------------------------------------------------
+
+    def wide_table_to_long(table, entity_column, source):
+        """Convert an entity/product-by-month table to observation rows."""
+        frame = table.copy()
+        frame.columns.name = "valuedate"
+        frame = frame.reset_index()
+
+        long = frame.melt(
+            id_vars=[entity_column, "product"],
+            var_name="valuedate",
+            value_name="value",
+        )
+        long["valuedate"] = (
+            pd.to_datetime(long["valuedate"])
+            .dt.to_period("M")
+            .dt.to_timestamp()
+        )
+        long = long.rename(columns={entity_column: "country_group"})
+        long["uom"] = "kbd"
+        long["source"] = source
+        return long[
+            ["valuedate", "country_group", "product", "value", "uom", "source"]
+        ]
+
+    # Keep the International CSV through its last available total-oil month.
+    csv_month_columns = [
+        column
+        for column in country_table.columns
+        if column.to_period("M") <= last_csv_month
+    ]
+    csv_country_long = wide_table_to_long(
+        country_table.loc[:, csv_month_columns],
+        "country_name",
+        "EIA International",
+    )
+
+    csv_group_month_columns = [
+        column
+        for column in csv_groups_table.columns
+        if column.to_period("M") <= last_csv_month
+    ]
+    csv_group_long = wide_table_to_long(
+        csv_groups_table.loc[:, csv_group_month_columns],
+        "group",
+        "EIA International",
+    )
+
+    # STEO starts with the CSV's last month for comparison. Exclude that
+    # overlap from the combined file so each month/entity/product is unique.
+    steo_local_wide = steo_wide.copy()
+    steo_local_wide.index.name = "country_group"
+    steo_local_wide.columns.name = "valuedate"
+    steo_local = steo_local_wide.reset_index()
+
+    steo_long = steo_local.melt(
+        id_vars=["country_group"],
+        var_name="valuedate",
+        value_name="value",
+    )
+    steo_long["valuedate"] = (
+        pd.to_datetime(steo_long["valuedate"])
+        .dt.to_period("M")
+        .dt.to_timestamp()
+    )
+    steo_long["product"] = "total petroleum and other liquids"
+    steo_long["uom"] = "kbd"
+    steo_long["source"] = "EIA STEO"
+    steo_long = steo_long.loc[
+        steo_long["valuedate"].dt.to_period("M") > last_csv_month
+    ]
+
+    production_long = pd.concat(
+        [csv_country_long, csv_group_long, steo_long],
+        ignore_index=True,
+    )
+
+    duplicate_keys = production_long.duplicated(
+        ["valuedate", "country_group", "product"],
+        keep=False,
+    )
+    if duplicate_keys.any():
+        raise ValueError(
+            "Duplicate month/country_group/product observations found in "
+            "the combined production dataset."
+        )
+
+    production_long["value"] = pd.to_numeric(
+        production_long["value"],
+        errors="coerce",
+    )
+    production_long = production_long.sort_values(
+        ["valuedate", "country_group", "product"],
+        kind="stable",
+    )
+    production_long = production_long.set_index("valuedate")
+
+    production_path = get_data_root() / "eia" / "monthly" / "production.parquet"
+    production_path.parent.mkdir(parents=True, exist_ok=True)
+    production_long.to_parquet(
+        production_path,
+        engine="pyarrow",
+        index=True,
+    )
+
+    print(
+        f"Saved {len(production_long):,} combined production observations "
+        f"to {production_path}."
+    )
 
     steo_wide.columns = pd.to_datetime(steo_wide.columns).strftime("%b %y")
     steo_wide.index.name = "name"
