@@ -291,6 +291,55 @@ def run_jodi_closing_stocks():
         frame["group"] = frame["country_code"].map(
             lambda code: "OECD" if code in oecd_country_codes else "nonOECD"
         )
+        
+        product_names = {
+            "CRUDEOIL": "crude oil",
+            "TOTCRUDE": "total oil",
+        }
+
+        country_table = frame[
+            ["date", "country_name", "product", "quantity"]
+        ].rename(
+            columns={
+                "date": "valuedate",
+                "country_name": "name",
+                "quantity": "value",
+            }
+        )
+        country_table["product"] = country_table["product"].map(product_names)
+        country_table["unit"] = "kbbl"
+
+        aggregate_table = (
+            frame.groupby(["group", "product", "date"])["quantity"]
+            .agg(lambda values: values.sum(min_count=1))
+            .rename("value")
+            .reset_index()
+            .rename(columns={"group": "name", "date": "valuedate"})
+        )
+        aggregate_table["product"] = aggregate_table["product"].map(
+            product_names
+        )
+        aggregate_table["unit"] = "kbbl"
+
+        local_table = pd.concat(
+            [country_table, aggregate_table],
+            ignore_index=True,
+        )
+        local_table["valuedate"] = (
+            pd.to_datetime(local_table["valuedate"], format="%Y-%m")
+            .dt.to_period("M")
+            .dt.to_timestamp()
+        )
+
+        if local_table.duplicated(["valuedate", "name", "product"]).any():
+            raise ValueError(
+                "Duplicate JODI inventory month/name/product observations."
+            )
+
+        local_table = local_table.sort_values(
+            ["valuedate", "name", "product"],
+            kind="stable",
+        ).set_index("valuedate")
 
         last_month = max(frame["date"])
         months = [
@@ -355,7 +404,7 @@ def run_jodi_closing_stocks():
                 ]
             )
 
-        return values, months, filled_total_count
+        return values, months, filled_total_count, local_table
 
     def get_sheets_service():
         if not service_account_path.is_file():
@@ -485,7 +534,7 @@ def run_jodi_closing_stocks():
     observations, date_to = fetch_observations(email, password)
 
     print("Prepare country/product-by-month table...")
-    values, months, filled_total_count = prepare_sheet_values(
+    values, months, filled_total_count, local_table = prepare_sheet_values(
         observations,
         country_names,
     )
