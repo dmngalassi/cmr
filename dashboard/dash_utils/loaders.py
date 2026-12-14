@@ -1,28 +1,19 @@
 from pathlib import Path
 
 import pandas as pd
+import streamlit as st
 
 from utils.paths import get_tickers_root
 
 
-def load_price_data(
-    ticker: str,
-    layer: str,
-    dataset: str,
-) -> pd.DataFrame:
-    """Load a fixed or roll-adjusted price dataset."""
-    file_path = (
-        get_tickers_root()
-        / ticker
-        / "px"
-        / layer
-        / f"{dataset}.parquet"
-    )
+@st.cache_data(show_spinner=False)
+def _read_clean_parquet(path_str: str, mtime: float) -> pd.DataFrame:
+    """Read and clean a standard-format parquet file (cached).
 
-    if not file_path.exists():
-        raise FileNotFoundError(f"Price data file not found: {file_path}")
-
-    data = pd.read_parquet(file_path)
+    `mtime` is not used in the body: it is part of the cache key, so the
+    cache is invalidated automatically when the pipeline rewrites the file.
+    """
+    data = pd.read_parquet(path_str)
 
     if "valuedate" in data.columns:
         data["valuedate"] = pd.to_datetime(
@@ -47,6 +38,31 @@ def load_price_data(
         data = data.sort_values(sort_columns).reset_index(drop=True)
 
     return data
+
+
+def _load_cached(file_path: Path) -> pd.DataFrame:
+    """Return the cached, cleaned DataFrame for an existing parquet file."""
+    return _read_clean_parquet(str(file_path), file_path.stat().st_mtime)
+
+
+def load_price_data(
+    ticker: str,
+    layer: str,
+    dataset: str,
+) -> pd.DataFrame:
+    """Load a fixed or roll-adjusted price dataset."""
+    file_path = (
+        get_tickers_root()
+        / ticker
+        / "px"
+        / layer
+        / f"{dataset}.parquet"
+    )
+
+    if not file_path.exists():
+        raise FileNotFoundError(f"Price data file not found: {file_path}")
+
+    return _load_cached(file_path)
 
 
 def load_indicator_data(
@@ -106,28 +122,4 @@ def load_indicator_data(
     if not file_path.exists():
         raise FileNotFoundError(f"Indicator data file not found: {file_path}")
 
-    data = pd.read_parquet(file_path)
-
-    if "valuedate" in data.columns:
-        data["valuedate"] = pd.to_datetime(
-            data["valuedate"],
-            format="%d-%m-%Y",
-        )
-
-    if "matkey" in data.columns:
-        data["matkey"] = data["matkey"].astype(str).str.zfill(6)
-
-    if "mseries" in data.columns:
-        data["mseries"] = pd.to_numeric(data["mseries"], errors="raise").astype(int)
-
-    if "value" in data.columns:
-        data["value"] = pd.to_numeric(data["value"], errors="coerce")
-
-    sort_columns = [
-        column for column in ("valuedate", "mseries")
-        if column in data.columns
-    ]
-    if sort_columns:
-        data = data.sort_values(sort_columns).reset_index(drop=True)
-
-    return data
+    return _load_cached(file_path)

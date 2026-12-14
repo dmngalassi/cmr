@@ -1,11 +1,13 @@
 metrics:
   volatility:
     source_layer: radj
+    window: 10            # rolling window, trading days
     roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
     datasets: [outright, ts12, ts26]
 
   historical_var:
     source_layer: radj
+    window: 10            # rolling window, trading days
     roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
     datasets: [outright, ts12, ts26]
 

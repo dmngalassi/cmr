@@ -240,6 +240,12 @@ def render_technicals_risk_section(ticker, product_name):
     sma_periods = technical_config["sma"]["periods"]
     rsi_period = technical_config["rsi"]["period"]
 
+    metrics_config = analytics_config["metrics"]
+    vol_window = metrics_config["volatility"]["window"]
+    var_window = metrics_config["historical_var"]["window"]
+    vol_label = f"{vol_window}D rolling vol"
+    var_label = f"1D 95% VaR ({var_window}D window)"
+
     range_col, dataset_col, prompt_col = st.columns([2, 1, 1])
 
     with range_col:
@@ -405,21 +411,21 @@ def render_technicals_risk_section(ticker, product_name):
 
     with metric_cols[1]:
         if volatility_values.empty:
-            st.metric("Rolling volatility", "—")
+            st.metric(vol_label, "—")
         else:
             last_volatility = volatility_values.iloc[-1]
             st.metric(
-                "10-Day Rolling volatility",
+                vol_label,
                 f"{last_volatility['value']:,.2f} {last_volatility['uom']}",
             )
 
     with metric_cols[2]:
         if var_values.empty:
-            st.metric("One-day 95% VaR", "—")
+            st.metric(var_label, "—")
         else:
             last_var = var_values.iloc[-1]
             st.metric(
-                "One-day 95% VaR",
+                var_label,
                 f"{last_var['value']:,.2f} {last_var['uom']}",
             )
 
