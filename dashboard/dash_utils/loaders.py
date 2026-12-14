@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from utils.paths import get_tickers_root
+from utils.paths import get_data_root, get_tickers_root
 
 
 @st.cache_data(show_spinner=False)
@@ -123,3 +123,31 @@ def load_indicator_data(
         raise FileNotFoundError(f"Indicator data file not found: {file_path}")
 
     return _load_cached(file_path)
+
+
+@st.cache_data(show_spinner=False)
+def _read_eia_weekly_parquet(path_str: str, mtime: float) -> pd.DataFrame:
+    """Read an EIA weekly detailed parquet, keeping the columns the dashboard needs (cached)."""
+    data = pd.read_parquet(
+        path_str,
+        columns=["valuedate", "name", "value", "uom"],
+    )
+    data["valuedate"] = pd.to_datetime(data["valuedate"])
+    data["value"] = pd.to_numeric(data["value"], errors="coerce")
+    return data.sort_values(["name", "valuedate"]).reset_index(drop=True)
+
+
+def load_eia_weekly(flow: str) -> pd.DataFrame:
+    """Load an EIA weekly detailed flow (long format: valuedate, name, value, uom).
+
+    Examples:
+        load_eia_weekly("stocks")
+        load_eia_weekly("product_supplied")
+        load_eia_weekly("runs")
+    """
+    file_path = get_data_root() / "eia" / "weekly" / "detailed" / f"{flow}.parquet"
+
+    if not file_path.exists():
+        raise FileNotFoundError(f"EIA weekly data file not found: {file_path}")
+
+    return _read_eia_weekly_parquet(str(file_path), file_path.stat().st_mtime)

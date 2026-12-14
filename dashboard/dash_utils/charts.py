@@ -172,3 +172,254 @@ def show_price_sma_rsi(
 
     st.plotly_chart(fig, width="stretch")
 
+
+
+# ---------------------------------------------------------------------------
+# Generic level / seasonal charts (S&D and any [valuedate, value] series)
+# ---------------------------------------------------------------------------
+
+CURRENT_YEAR_COLOR = "#d62728"
+AVERAGE_COLOR = "#7f7f7f"
+BAND_FILL = "rgba(127, 127, 127, 0.18)"
+HISTORY_COLORS = ["#c6dbef", "#9ecae1", "#6baed6", "#3182bd", "#08519c",
+                  "#08306b", "#4a1486", "#6a51a3", "#807dba", "#9e9ac8"]
+
+
+def show_level_with_bands(data, title, y_axis_title, band_label="±2σ"):
+    """Plot a level series with its moving average and volatility bands.
+
+    `data` columns: valuedate, value, ma, upper, lower.
+    """
+    if data.empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["upper"],
+        mode="lines", line=dict(width=0),
+        name=f"Upper {band_label}", showlegend=False,
+    ))
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["lower"],
+        mode="lines", line=dict(width=0),
+        fill="tonexty", fillcolor=BAND_FILL,
+        name=f"MA {band_label}",
+    ))
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["ma"],
+        mode="lines", line=dict(color=AVERAGE_COLOR, dash="dash"),
+        name="Moving average",
+    ))
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["value"],
+        mode="lines", line=dict(color=CURRENT_YEAR_COLOR, width=2),
+        name="Level",
+    ))
+
+    fig.update_layout(
+        title=title,
+        xaxis_title="Value date",
+        yaxis_title=y_axis_title,
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    st.plotly_chart(fig, width="stretch")
+
+
+def show_seasonal(seasonal, title, y_axis_title, show_band=True):
+    """Plot one line per year by ISO week, history average dashed, min–max band.
+
+    `seasonal` is the output of transforms.build_seasonal_frame.
+    """
+    current_year = seasonal.attrs.get("current_year")
+    hist_years = seasonal.attrs.get("history_years", [])
+
+    if current_year is None or seasonal.drop(columns=["avg", "min", "max"]).dropna(how="all").empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    weeks = seasonal.index
+    n_hist = len(hist_years)
+    fig = go.Figure()
+
+    if show_band and n_hist:
+        fig.add_trace(go.Scatter(
+            x=weeks, y=seasonal["max"],
+            mode="lines", line=dict(width=0),
+            name=f"{n_hist}Y max", showlegend=False,
+        ))
+        fig.add_trace(go.Scatter(
+            x=weeks, y=seasonal["min"],
+            mode="lines", line=dict(width=0),
+            fill="tonexty", fillcolor=BAND_FILL,
+            name=f"{n_hist}Y range",
+        ))
+
+    for index, year in enumerate(hist_years):
+        fig.add_trace(go.Scatter(
+            x=weeks, y=seasonal[year],
+            mode="lines",
+            line=dict(width=1.2, color=HISTORY_COLORS[index % len(HISTORY_COLORS)]),
+            name=str(year),
+        ))
+
+    if n_hist:
+        fig.add_trace(go.Scatter(
+            x=weeks, y=seasonal["avg"],
+            mode="lines", line=dict(color=AVERAGE_COLOR, dash="dash", width=2),
+            name=f"{n_hist}Y avg",
+        ))
+
+    fig.add_trace(go.Scatter(
+        x=weeks, y=seasonal[current_year],
+        mode="lines+markers", line=dict(color=CURRENT_YEAR_COLOR, width=3),
+        marker=dict(size=4),
+        name=str(current_year),
+    ))
+
+    fig.update_layout(
+        title=title,
+        xaxis_title="Week of year",
+        yaxis_title=y_axis_title,
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    fig.update_xaxes(range=[1, 52])
+    st.plotly_chart(fig, width="stretch")
+
+
+def show_deviation(deviation, title, y_axis_title):
+    """Bar chart of current-year deviation from the seasonal average.
+
+    `deviation` columns: week, value.
+    """
+    if deviation.empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    colors = [
+        "#2ca02c" if value >= 0 else CURRENT_YEAR_COLOR
+        for value in deviation["value"]
+    ]
+    fig = go.Figure(go.Bar(
+        x=deviation["week"], y=deviation["value"],
+        marker_color=colors,
+        name="Deviation",
+        hovertemplate="Week %{x}<br>%{y:,.1f}<extra></extra>",
+    ))
+    fig.add_hline(y=0, line_color=AVERAGE_COLOR)
+    fig.update_layout(
+        title=title,
+        xaxis_title="Week of year",
+        yaxis_title=y_axis_title,
+        showlegend=False,
+    )
+    fig.update_xaxes(range=[0.5, 52.5])
+    st.plotly_chart(fig, width="stretch")
+
+
+def show_surprise(surprise, title, y_axis_title):
+    """Actual weekly change (bars) vs seasonal-average change (line).
+
+    `surprise` columns: week, actual, avg, surprise.
+    """
+    data = surprise.dropna(subset=["actual"])
+    if data.empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    n_hist = len(surprise.attrs.get("history_years", []))
+    current_year = surprise.attrs.get("current_year", "")
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=data["week"], y=data["actual"],
+        marker_color=CURRENT_YEAR_COLOR, opacity=0.75,
+        customdata=data[["surprise"]],
+        name=f"{current_year} change",
+        hovertemplate=(
+            "Actual: %{y:,.1f}<br>Surprise: %{customdata[0]:+,.1f}<extra></extra>"
+        ),
+    ))
+    fig.add_trace(go.Scatter(
+        x=surprise["week"], y=surprise["avg"],
+        mode="lines+markers", line=dict(color=AVERAGE_COLOR, dash="dash"),
+        marker=dict(size=4),
+        name=f"{n_hist}Y avg change",
+        hovertemplate="Avg: %{y:,.1f}<extra></extra>",
+    ))
+    fig.add_hline(y=0, line_color=AVERAGE_COLOR)
+    fig.update_layout(
+        title=title,
+        xaxis_title="Week of year",
+        yaxis_title=y_axis_title,
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    fig.update_xaxes(range=[0.5, 52.5])
+    st.plotly_chart(fig, width="stretch")
+
+
+# ---------------------------------------------------------------------------
+# Scorecard table
+# ---------------------------------------------------------------------------
+
+BULLISH_RGB = (44, 160, 44)
+BEARISH_RGB = (214, 39, 40)
+
+
+def _price_impact_color(value, center, scale):
+    """Green when below center (bullish), red when above (bearish).
+
+    Opacity grows with distance from center, capped at 0.6.
+    """
+    if pd.isna(value) or not scale:
+        return ""
+    distance = value - center
+    alpha = min(abs(distance) / scale, 1.0) * 0.6
+    red, green, blue = BEARISH_RGB if distance > 0 else BULLISH_RGB
+    return f"background-color: rgba({red}, {green}, {blue}, {alpha:.2f})"
+
+
+def show_scorecard(
+    table,
+    formats,
+    centers,
+    neutral_rows=(),
+    caption=None,
+):
+    """Display a coloured summary table.
+
+    table: DataFrame indexed by row label (e.g. product).
+    formats: {column: format string}, e.g. {"w/w": "{:+,.1f}"}.
+    centers: {column: neutral value} for coloured columns: values below the
+        center are green (bullish), above are red (bearish). Columns not in
+        `centers` are left uncoloured.
+    neutral_rows: row labels never coloured (e.g. SPR, where a draw is bearish).
+    """
+    if table.empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    colored_rows = [row for row in table.index if row not in neutral_rows]
+
+    def color_column(column):
+        center = centers[column.name]
+        reference = table.loc[colored_rows, column.name]
+        scale = (reference - center).abs().max()
+        return [
+            _price_impact_color(value, center, scale)
+            if row in colored_rows
+            else ""
+            for row, value in column.items()
+        ]
+
+    styler = table.style.format(formats, na_rep="—")
+    colored_columns = [column for column in centers if column in table.columns]
+    if colored_columns:
+        styler = styler.apply(color_column, subset=colored_columns, axis=0)
+
+    st.dataframe(styler, width="stretch")
+    if caption:
+        st.caption(caption)

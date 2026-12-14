@@ -123,3 +123,258 @@ def last_valid(data: pd.DataFrame) -> pd.Series | None:
     if values.empty:
         return None
     return values.iloc[-1]
+
+
+# ---------------------------------------------------------------------------
+# Generic series transforms (input: DataFrame[valuedate, value])
+# ---------------------------------------------------------------------------
+
+def to_series(data: pd.DataFrame, name: str, scale: float = 1.0) -> pd.DataFrame:
+    """Extract one named series from a long frame as [valuedate, value].
+
+    `scale` multiplies the values, e.g. 1 / 1000 to turn kb into mb.
+    """
+    series = data.loc[data["name"] == name, ["valuedate", "value"]].copy()
+    series["value"] = series["value"] * scale
+    return series.sort_values("valuedate").reset_index(drop=True)
+
+
+def add_vol_bands(
+    series: pd.DataFrame,
+    window: int = 13,
+    n_std: float = 2.0,
+) -> pd.DataFrame:
+    """Add rolling mean and ±n_std bands from the rolling std of the level.
+
+    Adds columns: ma, std, upper, lower (NaN until `window` observations).
+    """
+    result = series.sort_values("valuedate").reset_index(drop=True).copy()
+    rolling = result["value"].rolling(window=window, min_periods=window)
+    result["ma"] = rolling.mean()
+    result["std"] = rolling.std(ddof=1)
+    result["upper"] = result["ma"] + n_std * result["std"]
+    result["lower"] = result["ma"] - n_std * result["std"]
+    return result
+
+
+def weekly_change(series: pd.DataFrame) -> pd.DataFrame:
+    """Week-on-week change between consecutive reports."""
+    result = series.sort_values("valuedate").reset_index(drop=True).copy()
+    result["value"] = result["value"].diff()
+    return result.dropna(subset=["value"]).reset_index(drop=True)
+
+
+def days_of_cover(
+    stocks: pd.DataFrame,
+    demand: pd.DataFrame,
+    window: int = 4,
+) -> pd.DataFrame:
+    """Stocks (kb) divided by the `window`-week average of demand (kb/d).
+
+    Both inputs are [valuedate, value]; output is [valuedate, value] in days.
+    """
+    demand_avg = demand.sort_values("valuedate").copy()
+    demand_avg["demand_avg"] = (
+        demand_avg["value"].rolling(window=window, min_periods=window).mean()
+    )
+    merged = stocks.merge(
+        demand_avg[["valuedate", "demand_avg"]],
+        on="valuedate",
+        how="inner",
+    )
+    merged["value"] = merged["value"] / merged["demand_avg"]
+    return (
+        merged.dropna(subset=["value"])[["valuedate", "value"]]
+        .reset_index(drop=True)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Seasonal transforms (weekly data, ISO weeks)
+# ---------------------------------------------------------------------------
+
+def add_week_keys(series: pd.DataFrame) -> pd.DataFrame:
+    """Add ISO `year` and `week` columns; week 53 is folded into 52."""
+    result = series.copy()
+    iso = result["valuedate"].dt.isocalendar()
+    result["year"] = iso["year"].astype(int).to_numpy()
+    result["week"] = iso["week"].astype(int).clip(upper=52).to_numpy()
+    return result
+
+
+def history_years(current_year: int, years: int) -> list[int]:
+    """The `years` completed years before `current_year`, oldest first."""
+    return list(range(current_year - years, current_year))
+
+
+def build_seasonal_frame(series: pd.DataFrame, years: int = 4) -> pd.DataFrame:
+    """Pivot a weekly series into one column per ISO year plus stats.
+
+    Output: index `week` (1–52); one int column per year (history years and
+    the current year, i.e. the latest ISO year in the data); and `avg`, `min`,
+    `max` computed across the history years only. When week 53 and week 52
+    both exist, the later report is kept.
+
+    Example (distillate stocks, mb, years=4):
+        week | 2022  | ... | 2026  | avg   | min   | max
+         49  | 120.2 | ... | 112.7 | 118.0 | 113.5 | 121.3
+    """
+    keyed = add_week_keys(series).sort_values("valuedate")
+    current_year = int(keyed["year"].max())
+    hist = history_years(current_year, years)
+
+    wide = keyed.pivot_table(
+        index="week",
+        columns="year",
+        values="value",
+        aggfunc="last",
+    )
+    wide = wide.reindex(range(1, 53))
+    wide.columns = [int(column) for column in wide.columns]
+
+    keep_years = [year for year in hist + [current_year] if year in wide.columns]
+    seasonal = wide[keep_years].copy()
+
+    hist_present = [year for year in hist if year in wide.columns]
+    seasonal["avg"] = wide[hist_present].mean(axis=1)
+    seasonal["min"] = wide[hist_present].min(axis=1)
+    seasonal["max"] = wide[hist_present].max(axis=1)
+
+    seasonal.index.name = "week"
+    seasonal.attrs["current_year"] = current_year
+    seasonal.attrs["history_years"] = hist_present
+    return seasonal
+
+
+def rebase_to_first_week(series: pd.DataFrame) -> pd.DataFrame:
+    """Subtract each ISO year's first report, so every year starts at 0."""
+    keyed = add_week_keys(series).sort_values("valuedate")
+    first_values = keyed.groupby("year")["value"].transform("first")
+    result = keyed[["valuedate"]].copy()
+    result["value"] = keyed["value"] - first_values
+    return result.reset_index(drop=True)
+
+
+def seasonal_deviation(seasonal: pd.DataFrame) -> pd.DataFrame:
+    """Current year minus the history average, by week: [week, value]."""
+    current_year = seasonal.attrs["current_year"]
+    deviation = (seasonal[current_year] - seasonal["avg"]).rename("value")
+    return deviation.dropna().reset_index()
+
+
+def build_surprise_frame(series: pd.DataFrame, years: int = 4) -> pd.DataFrame:
+    """Weekly change of the current year vs the history-average change.
+
+    Output columns: week, actual, avg, surprise (= actual − avg).
+    """
+    seasonal_change = build_seasonal_frame(weekly_change(series), years=years)
+    current_year = seasonal_change.attrs["current_year"]
+    surprise = pd.DataFrame({
+        "actual": seasonal_change[current_year],
+        "avg": seasonal_change["avg"],
+    })
+    surprise["surprise"] = surprise["actual"] - surprise["avg"]
+    surprise.attrs = dict(seasonal_change.attrs)
+    return surprise.reset_index()
+
+
+# ---------------------------------------------------------------------------
+# Latest-week summary metrics (scorecard)
+# ---------------------------------------------------------------------------
+
+def period_change(series: pd.DataFrame, periods: int) -> pd.DataFrame:
+    """Change versus `periods` reports earlier (e.g. 4 = four-week change)."""
+    result = series.sort_values("valuedate").reset_index(drop=True).copy()
+    result["value"] = result["value"] - result["value"].shift(periods)
+    return result.dropna(subset=["value"]).reset_index(drop=True)
+
+
+def _at(frame: pd.DataFrame, week: int, column) -> float:
+    """Value of a seasonal frame at (week, column), NaN when missing."""
+    if column not in frame.columns or week not in frame.index:
+        return float("nan")
+    return float(frame.at[week, column])
+
+
+def stock_metrics(
+    series: pd.DataFrame,
+    cover: pd.DataFrame | None = None,
+    years: int = 4,
+    band_window: int = 13,
+    band_std: float = 2.0,
+    trend_weeks: int = 4,
+) -> dict[str, float]:
+    """Latest-week scorecard metrics for one stock series.
+
+    `series` is [valuedate, value] (e.g. mb); `cover` is days of cover as
+    [valuedate, value] or None. All comparisons use the latest report's ISO
+    week. Keys:
+        level, ww, seasonal_surprise, vs_trend, vs_avg, vs_avg_pct,
+        range_pctl, ytd_vs_normal, nw_vs_seasonal, zscore,
+        cover, cover_vs_avg
+    """
+    nan = float("nan")
+    series = series.sort_values("valuedate").reset_index(drop=True)
+    latest = add_week_keys(series.tail(1)).iloc[0]
+    week = int(latest["week"])
+    level = float(latest["value"])
+
+    seasonal = build_seasonal_frame(series, years=years)
+    current_year = seasonal.attrs["current_year"]
+    avg = _at(seasonal, week, "avg")
+    low = _at(seasonal, week, "min")
+    high = _at(seasonal, week, "max")
+
+    changes = weekly_change(series)["value"]
+    ww = float(changes.iloc[-1]) if len(changes) else nan
+    previous = changes.iloc[-(trend_weeks + 1):-1]
+    vs_trend = (
+        ww - float(previous.mean())
+        if len(previous) == trend_weeks
+        else nan
+    )
+
+    surprise = build_surprise_frame(series, years=years).set_index("week")
+    seasonal_surprise = _at(surprise, week, "surprise")
+
+    rebased = build_seasonal_frame(rebase_to_first_week(series), years=years)
+    ytd_vs_normal = _at(rebased, week, current_year) - _at(rebased, week, "avg")
+
+    nw = build_seasonal_frame(period_change(series, trend_weeks), years=years)
+    nw_vs_seasonal = _at(nw, week, current_year) - _at(nw, week, "avg")
+
+    bands = add_vol_bands(series, window=band_window, n_std=band_std).iloc[-1]
+    zscore = (
+        (level - bands["ma"]) / bands["std"]
+        if pd.notna(bands["std"]) and bands["std"] > 0
+        else nan
+    )
+
+    range_pctl = (
+        min(max((level - low) / (high - low) * 100, 0.0), 100.0)
+        if pd.notna(low) and pd.notna(high) and high > low
+        else nan
+    )
+
+    cover_value = cover_vs_avg = nan
+    if cover is not None and not cover.empty:
+        cover = cover.sort_values("valuedate")
+        cover_week = int(add_week_keys(cover.tail(1)).iloc[0]["week"])
+        cover_seasonal = build_seasonal_frame(cover, years=years)
+        cover_value = float(cover["value"].iloc[-1])
+        cover_vs_avg = cover_value - _at(cover_seasonal, cover_week, "avg")
+
+    return {
+        "level": level,
+        "ww": ww,
+        "seasonal_surprise": seasonal_surprise,
+        "vs_trend": vs_trend,
+        "vs_avg": level - avg,
+        "vs_avg_pct": (level - avg) / avg * 100 if avg else nan,
+        "range_pctl": range_pctl,
+        "ytd_vs_normal": ytd_vs_normal,
+        "nw_vs_seasonal": nw_vs_seasonal,
+        "zscore": zscore,
+        "cover": cover_value,
+        "cover_vs_avg": cover_vs_avg,
+    }

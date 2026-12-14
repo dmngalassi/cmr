@@ -32,5 +32,10 @@ def get_pages():
                 title="Overview",
                 icon=":material/oil_barrel:",
             ),
+            st.Page(
+                "pages/snd/us_weekly.py",
+                title="US Weekly",
+                icon=":material/flag:",
+            ),
         ],
-    }
+    }
