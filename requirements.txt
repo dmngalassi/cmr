@@ -15,3 +15,5 @@ google-auth-oauthlib
 streamlit
 plotly
 nbformat
+yfinance
+holidays
