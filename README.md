@@ -1,133 +1,102 @@
-# CMR Repository Structure
+# CMR — Oil-market data & analytics
 
-This repository is a local energy-market data and analysis project. It contains two related workstreams:
+Offline-first Python project for oil-market decision making. Two workstreams feed one Streamlit dashboard:
 
-1. **Price data and market analytics** for WTI, Brent, ULSD/heating oil, and RBOB futures.
-2. **Supply and demand (S&D)** data, including JODI oil production, with a broader oil-balance dashboard planned.
+1. **Prices** — futures curves, spreads and risk/technical analytics for WTI (`CL`), Brent (`B`), ULSD (`HO`) and RBOB (`RB`).
+2. **Supply & demand (S&D)** — EIA (weekly and monthly) and JODI data, building towards a global oil balance.
 
-The repository is being built as an offline-first Python project. Streamlit is the intended interface once the data and calculation pipeline are established.
+## Quick start (repo root, `.venv` active)
+
+```powershell
+pip install -r requirements.txt
+python -m runners.run_prices_pipeline   # prices: fetch → backup → standardize → spreads → roll-adjust → vol/VaR → technicals
+python -m runners.run_snd_pipeline      # S&D: EIA + JODI fetchers
+streamlit run dashboard/app.py          # dashboard
+```
+
+Imports are absolute from the repo root, so run modules with `python -m` from the root.
 
 ## Repository layout
 
 ```text
 .
-├── analytics/                    # Derived price analytics, including rolling volatility and VaR
-│   └── var_vol.py
-├── calculators/                  # Price transformations and calculations
-│   ├── time_spreads.py
-│   └── roll_adjust.py
-├── config/                       # YAML configuration for products and calculations
-│   ├── analytics.yaml
-│   ├── expiry.yaml
-│   ├── futures.yaml
-│   └── timespreads.yaml
-├── country_groups/               # Country group definitions used by S&D analysis
-│   └── eia.yaml
-├── data/
-│   └── tickers/                   # Local ticker data; normally excluded from Git
-│       └── <ticker>/px/
-│           ├── fixed/              # Standardized, unadjusted prices and spreads
-│           ├── radj/               # Roll-adjusted prices and spreads
-│           ├── vol/                # Rolling volatility outputs
-│           └── var/                # Rolling historical VaR outputs
+├── analytics/        # var_vol.py (rolling vol + historical VaR), technicals.py (SMA, MACD, RSI)
+├── calculators/      # time_spreads.py, geo_spreads.py (locational), crack_spreads.py, roll_adjust.py
+├── config/           # futures.yaml, expiry.yaml, spreads.yaml, analytics.yaml, eia.yaml, jodi.yaml
+├── dashboard/        # Streamlit app (see Dashboard)
 ├── fetchers/
-│   ├── prices/
-│   │   └── fetch_finzdata.py       # Fetches and incrementally appends futures bars
-│   └── snd/
-│       └── jodi/
-│           └── fetch_jodi_production.py
-├── standardizers/
-│   └── stdize_finzdata.py           # Converts raw futures rows to standard datasets
-├── runners/
-│   └── run_prices_pipeline.py       # Runs the price pipeline in dependency order
-├── .env                            # Local secrets, never commit
-├── .env.example                    # Example environment-variable names
-├── fetch_jodi_api.py               # JODI API retrieval workflow
-├── pull_jodi_api.py                # JODI API pull/processing workflow
-├── jodi.yaml                       # JODI data configuration
-├── requirements.txt                # Python dependencies
-└── Global_Oil_Balance_Build_Plan.docx
+│   ├── prices/       # fetch_finzdata.py (daily), fetch_eia_historical.py (one-off backfill, run by hand)
+│   └── snd/eia|jodi/ # demand, production, inventories, weekly (detailed) balance, yields
+├── standardizers/    # stdize_finzdata.py, stdize_eia_historical.py → standard columns
+├── runners/          # run_prices_pipeline.py, run_snd_pipeline.py
+├── utils/            # paths.py, savers.py, google_sheets.py, backup_raw_prices.py
+├── useful_info/      # domain notes on EIA/JODI series and balance identities
+└── data/             # git-ignored runtime data (see Data layout)
 ```
 
-Some folders and files above describe the price-pipeline structure established during development; the repository may not yet contain every listed module in every checkout. The expiry calendar belongs in `config/expiry.yaml` for the roll-adjustment runner.
+Every stage exposes a `run_*()` function; runners call them in dependency order.
 
-## Price data pipeline
+## Prices pipeline
 
-The price pipeline processes the energy futures roots `CL` (WTI), `B` (ICE Brent), `HO` (heating oil/ULSD), and `RB` (RBOB). Its runner calls each stage in order:
+| Step | Module | What it does |
+|---|---|---|
+| Fetch | `fetch_finzdata.py` | FinzData returns a rolling window only, so new rows are **appended** to `raw.parquet` (lost rows can't be re-downloaded). |
+| Backup | `utils/backup_raw_prices.py` | Copies each root's `raw.parquet` to a Google Sheet (one tab per root). Guarded: a root is skipped if the local file lost rows the sheet has. A failure only warns. |
+| Standardize | `stdize_finzdata.py` | Raw → standard columns. |
+| Spreads | `geo_spreads.py`, `crack_spreads.py`, `time_spreads.py` | Locational `B_CL`, cracks `RB_CL`/`HO_CL` (USD/gal ×42 → USD/bbl), time spreads `ts12`, `ts26`, `tsJJ`, `tsDD`. |
+| Roll-adjust | `roll_adjust.py` | Roll 3 weekdays (Mon–Fri) before last trade date; spreads roll on the earliest-expiring leg. |
+| Analytics | `var_vol.py`, `technicals.py` | Rolling vol (unannualized std of daily abs changes) and 95% 1-day historical VaR; SMA 5/10/20, MACD 12/26/9, RSI 14. Windows from `analytics.yaml`. |
 
-1. **Fetch** current contract data from FinzData and append rows not already present in each raw file.
-2. **Standardize** raw bars into the common dataset columns.
-3. **Calculate time spreads** from the fixed outright curve.
-4. **Roll-adjust** the outright and configured spread series.
-5. **Calculate rolling volatility and historical VaR** from the configured source layer.
+**EIA historical backfill (one-off, run by hand):** `fetch_eia_historical.py` + `stdize_eia_historical.py` pull NYMEX settlements for CL/RB/HO, M1–M4 (EIA stopped publishing after 05-04-2024). Matkeys are derived from exchange expiry rules and validated against `expiry.yaml`. Output in `px/eia_historical/` is never overwritten. Note: EIA's M1 rolls at expiry, ours 3 weekdays before, so the two M1 series differ around expiries.
 
-The main runner is `run_prices_pipeline.py`. Each stage exposes a runner function so the full sequence can be called from one place.
+**Domain rules:** exchange holidays aren't handled in the roll; if a roll date lacks both legs, the calculator falls back to the latest earlier date with both prices and reports it.
 
-### Price data layout
+## S&D pipeline
 
-Each ticker stores its price datasets under `data/tickers/<ticker>/px/`:
+`run_snd_pipeline` pulls, in order:
+
+- **EIA monthly:** demand, inventories, production, and **PSM refinery yields** (`fetch_eia_yields.py`: gasoline/distillate/jet, from 2021, full re-pull each run).
+- **EIA weekly:** weekly balance and the **detailed WPSR balance** (stocks, demand, refining, crude balance inputs).
+- **JODI:** closing stocks and production.
+
+Results are saved locally under `data/eia/` and `data/jodi/` and pushed to Google Sheets. Provider retrieval, source-specific cleaning and balance calculations stay separate, so new providers don't touch the analysis layer.
+
+## Dashboard
+
+`dashboard/app.py` → `sidebar.py` → `dash_pages.py` → `pages/`. Shared code in `dash_utils/`:
+`loaders.py` (cached with `st.cache_data`, refreshed when a file changes), `transforms.py` (pure pandas calcs), `charts.py`, `sections.py`, `snd_sections.py`.
+
+| Section | Page | Content |
+|---|---|---|
+| PDOs | Brent, WTI, RBOB, ULSD | Curves, spreads, technicals and risk metrics |
+| S&D | US Weekly | **Stocks** (levels vs ±2σ bands, 4Y seasonality, deviation, days of cover), **Demand** (4WMA, seasonal), **Refining** (runs, utilisation, yields with a proxy check vs EIA PSM), **Crude balance** (balance table, decomposition, adjustment). Trade tab: coming next. |
+| S&D | Overview | Placeholder for the global balance |
+
+## Data layout (git-ignored)
 
 ```text
-data/tickers/CL/px/
-├── fixed/
-│   ├── raw.parquet
-│   ├── outright.parquet
-│   ├── oi.parquet
-│   ├── volume.parquet
-│   ├── ts12.parquet
-│   ├── ts26.parquet
-│   ├── tsJJ.parquet
-│   └── tsDD.parquet
-├── radj/
-│   ├── outright.parquet
-│   ├── ts12.parquet
-│   └── ts26.parquet
-├── vol/
-│   ├── outright.parquet
-│   ├── ts12.parquet
-│   └── ts26.parquet
-└── var/
-    ├── outright.parquet
-    ├── ts12.parquet
-    └── ts26.parquet
+data/tickers/<ticker>/px/
+├── fixed/           # raw.parquet, outright, oi, volume, ts12, ts26, tsJJ, tsDD
+├── radj/            # roll-adjusted outright + spreads
+├── vol/ var/        # rolling risk metrics
+├── sma/ macd/ rsi/  # technicals
+└── eia_historical/  # CL/RB/HO only: raw + standardized EIA backfill
+data/eia/{weekly,weekly/detailed,monthly}/   data/jodi/
 ```
 
-The raw file preserves the provider's response. Standardized price and spread files use:
+Tickers: roots `CL`, `B`, `HO`, `RB` and spreads `B_CL`, `RB_CL`, `HO_CL`.
+Standard columns, in order: `valuedate, asof, type, matkey, mseries, value, uom` (`valuedate` = `DD-MM-YYYY` string, `matkey` = `MMYYYY`, `mseries` = curve position). Save through `utils/savers.py`, never `df.to_parquet` directly.
 
-```text
-valuedate, asof, type, matkey, mseries, value, uom
-```
+## Configuration & secrets
 
-`matkey` is the contract maturity in `MMYYYY` format. `mseries` is the curve position (1, 2, 3, ...). On a roll-adjusted series, `matkey` identifies the actual incoming contract from its roll date onward; historical values before a roll are adjusted while retaining the maturity that supplied each original observation.
+YAML in `config/` drives roots, expiries, spreads, metrics and S&D series: add new items there, not in code.
+Secrets live in the local `.env` (never committed). Variable names:
 
-The raw futures feed currently provides a recent rolling history window. The fetcher therefore compares each response with the saved raw data and appends new observations rather than replacing older locally accumulated rows.
+| Variable | Used for |
+|---|---|
+| `FINZDATA_API_KEY` | Futures prices |
+| `EIA_API_KEY` | EIA S&D and EIA historical prices |
+| `CMR_SND_SHEET_ID`, `CMR_EIA_WEEKLY_SHEET_ID`, `CMR_EIA_WEEKLY_DETAILED_SHEET_ID` | S&D Google Sheets |
+| `CMR_BACKUP_SHEET_ID` | Raw prices backup sheet |
 
-### Price configuration
-
-- `futures.yaml` maps exchange month codes to calendar months and defines roots and units of measure.
-- `config/expiry.yaml` maps ticker roots and `MMYYYY` maturities to last trade dates; the roll calculator uses this to schedule rolls.
-- `timespreads.yaml` defines which calendar and curve spreads to calculate for each root.
-- `analytics.yaml` selects a source layer, roots, and datasets for each analytic metric.
-
-The current roll rule is to roll three weekdays before the maturity's listed last trade date. Weekdays are Monday through Friday; exchange holidays are not currently handled. If a scheduled roll date lacks both prices, the calculator searches backward for the latest earlier date with an outgoing/incoming price pair and reports the fallback.
-
-The current rolling analytics use a 10-observation window and 95% one-day historical VaR. Volatility is the unannualized standard deviation of daily absolute price changes. VaR is the positive loss corresponding to the 5th percentile of those changes. A full 10-change window requires 11 price observations. These settings can be changed in the analytics script as history grows.
-
-## Supply and demand (S&D)
-
-The S&D workstream currently includes JODI API retrieval and configuration. The broader objective is to combine supply, demand, and stock data into an oil-balance view, organized by country and country groups, and eventually present the analysis in the Streamlit dashboard.
-
-- `fetchers/snd/jodi/` contains source-specific JODI fetchers.
-- `jodi.yaml` holds JODI-specific configuration.
-- `country_groups/eia.yaml` stores country group definitions for analysis and aggregation.
-- `Global_Oil_Balance_Build_Plan.docx` records the planned oil-balance build.
-
-Keep provider retrieval, source-specific cleaning, and downstream balance calculations separate. This allows additional S&D providers to be added without coupling their formats to the analysis layer.
-
-## Local setup and secrets
-
-Create and use a Python virtual environment for this repository, install dependencies from `requirements.txt`, and select that environment as the VS Code interpreter/kernel. API credentials belong in the local `.env` file and should never be committed. `.env.example` documents the required variable names without containing secrets.
-
-## Git and generated data
-
-Parquet outputs and local secrets are runtime assets. Keep `.env` out of Git, and commit source code, configuration, and documentation rather than generated market-data files unless there is a specific reason to version a small fixture.
+Google OAuth/service-account JSON files sit in the repo root and are git-ignored. Commit code, config and docs; never data or secrets.
