@@ -9,3 +9,8 @@ data/
 Oauth_credentials.json
 Oauth_token.json
 google_service_account.json
+
+# Claude Code local setup (not pushed)
+.claude/
+claude/
+CLAUDE.md

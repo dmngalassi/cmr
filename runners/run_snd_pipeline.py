@@ -4,6 +4,7 @@ from fetchers.snd.eia.fetch_eia_demand import run_eia_demand
 from fetchers.snd.eia.fetch_eia_inventories import run_eia_stocks
 from fetchers.snd.eia.fetch_eia_production import run_eia_production
 from fetchers.snd.eia.fetch_eia_weekly_balance import run_eia_weekly_balance
+from fetchers.snd.eia.fetch_eia_weekly_detailed_balance import run_eia_weekly_detailed_balance
 #JODI
 from fetchers.snd.jodi.fetch_jodi_inventories import run_jodi_closing_stocks
 from fetchers.snd.jodi.fetch_jodi_production import run_jodi_production
@@ -19,6 +20,7 @@ def run_main_snd_pipeline():
         run_eia_stocks()
         run_eia_production()
         run_eia_weekly_balance()
+        run_eia_weekly_detailed_balance()
         print("-------------------------------------------------")
         
         print("Fetch JODI data...")        
