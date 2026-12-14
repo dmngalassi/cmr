@@ -4,7 +4,7 @@ EIA stopped publishing NYMEX futures prices after 05-04-2024, so this data
 is frozen: run it once, by hand. It is NOT part of the daily prices pipeline.
 
 Output (new file only, never overwritten):
-    data/tickers/{CL,RB,HO}/px/eia_historical/raw.parquet
+    data/tickers/{CL,RB,HO}/px/eia_historical/fixed/raw.parquet
 
 Requires EIA_API_KEY in the project .env file.
 
@@ -172,7 +172,7 @@ def _build_root_frame(api_key: str, root: str) -> pd.DataFrame:
 
 
 def run_eia_historical(roots: tuple[str, ...] = ("CL", "RB", "HO")):
-    """Backfill EIA NYMEX futures history to px/eia_historical/raw.parquet."""
+    """Backfill EIA NYMEX futures history to px/eia_historical/fixed/raw.parquet."""
     load_dotenv(get_project_root() / ".env")
 
     api_key = os.getenv("EIA_API_KEY")
@@ -188,7 +188,7 @@ def run_eia_historical(roots: tuple[str, ...] = ("CL", "RB", "HO")):
             )
 
         output_path = (
-            tickers_root / root / "px" / "eia_historical" / "raw.parquet"
+            tickers_root / root / "px" / "eia_historical" / "fixed" / "raw.parquet"
         )
 
         # Frozen history: never overwrite an existing backfill.

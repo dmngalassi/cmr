@@ -159,26 +159,40 @@ def calculate_time_spreads(
     return result
 
 
-def run_time_spreads():
+def run_time_spreads(
+    px_dir: str = "px",
+    tickers: list[str] | None = None,
+    spreads: list[str] | None = None,
+):
+    """Calculate configured time spreads from each ticker's fixed outright.
+
+    Defaults reproduce the daily pipeline. px_dir points at another price
+    tree (e.g. "px/eia_historical"); tickers/spreads restrict the yaml lists.
+    """
     with (get_config_root() / "spreads.yaml").open(
         encoding="utf-8"
     ) as file:
         spreads_config = yaml.safe_load(file)["time_spreads"]
 
+    if spreads is not None:
+        spreads_config = {name: spreads_config[name] for name in spreads}
+
     tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
 
-    tickers = list(
+    configured_tickers = list(
         dict.fromkeys(
             ticker
             for spread_config in spreads_config.values()
             for ticker in spread_config["tickers"]
         )
     )
+    if tickers is not None:
+        configured_tickers = [t for t in configured_tickers if t in tickers]
 
-    for ticker in tickers:
+    for ticker in configured_tickers:
         outright_path = (
-            tickers_root / ticker / "px" / "fixed" / "outright.parquet"
+            tickers_root / ticker / px_dir / "fixed" / "outright.parquet"
         )
 
         if not outright_path.exists():
@@ -187,7 +201,7 @@ def run_time_spreads():
             )
 
         outright_df = pd.read_parquet(outright_path)
-        fixed_path = tickers_root / ticker / "px" / "fixed"
+        fixed_path = tickers_root / ticker / px_dir / "fixed"
 
         for spread_name, spread_config in spreads_config.items():
             if ticker not in spread_config["tickers"]:
@@ -218,4 +232,4 @@ def run_time_spreads():
 
 
 if __name__ == "__main__":
-    run_time_spreads()
+    run_time_spreads()

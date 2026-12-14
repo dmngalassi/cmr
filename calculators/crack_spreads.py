@@ -18,14 +18,23 @@ STANDARD_COLUMNS = [
 ]
 
 
-def run_crack_spreads():
+def run_crack_spreads(px_dir: str = "px", spreads: list[str] | None = None):
+    """Calculate configured crack spreads from the legs' fixed outrights.
+
+    Defaults reproduce the daily pipeline. px_dir points at another price
+    tree (e.g. "px/eia_historical"); spreads restricts the yaml list.
+    """
     with (get_config_root() / "spreads.yaml").open(encoding="utf-8") as file:
         spreads_config = yaml.safe_load(file)
+
+    crack_config = spreads_config["crack_spreads"]
+    if spreads is not None:
+        crack_config = {name: crack_config[name] for name in spreads}
 
     tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
 
-    for spread_name, spread_config in spreads_config["crack_spreads"].items():
+    for spread_name, spread_config in crack_config.items():
         print(f"\nCalculating crack spread {spread_name}...")
 
         legs = list(spread_config["legs"].items())
@@ -37,10 +46,10 @@ def run_crack_spreads():
         (first_ticker, first_weight), (second_ticker, second_weight) = legs
 
         first_path = (
-            tickers_root / first_ticker / "px" / "fixed" / "outright.parquet"
+            tickers_root / first_ticker / px_dir / "fixed" / "outright.parquet"
         )
         second_path = (
-            tickers_root / second_ticker / "px" / "fixed" / "outright.parquet"
+            tickers_root / second_ticker / px_dir / "fixed" / "outright.parquet"
         )
 
         first = pd.read_parquet(first_path)[["valuedate", "matkey", "value"]]
@@ -93,7 +102,7 @@ def run_crack_spreads():
         output_path = (
             tickers_root
             / spread_name
-            / "px"
+            / px_dir
             / "fixed"
             / "outright.parquet"
         )
@@ -111,4 +120,4 @@ def run_crack_spreads():
 
 
 if __name__ == "__main__":
-    run_crack_spreads()
+    run_crack_spreads()

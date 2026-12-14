@@ -18,8 +18,16 @@ STANDARD_COLUMNS = [
 ]
 
 
-def run_technicals_calc():
-    """Calculate configured technical indicators for all available mseries."""
+def run_technicals_calc(
+    px_dir: str = "px",
+    roots: list[str] | None = None,
+    datasets: list[str] | None = None,
+):
+    """Calculate configured technical indicators for all available mseries.
+
+    Defaults reproduce the daily pipeline. px_dir points at another price
+    tree (e.g. "px/eia_historical"); roots/datasets override the yaml lists.
+    """
     config_path = get_config_root() / "analytics.yaml"
 
     with config_path.open(encoding="utf-8") as file:
@@ -27,8 +35,10 @@ def run_technicals_calc():
 
     technical_config = analytics_config["technical_indicators"]
     source_layer = technical_config["source_layer"]
-    roots = technical_config["roots"]
-    datasets = technical_config["datasets"]
+    if roots is None:
+        roots = technical_config["roots"]
+    if datasets is None:
+        datasets = technical_config["datasets"]
 
     sma_periods = technical_config["sma"]["periods"]
     macd_fast = technical_config["macd"]["fast_period"]
@@ -47,7 +57,7 @@ def run_technicals_calc():
             input_path = (
                 tickers_root
                 / root
-                / "px"
+                / px_dir
                 / source_layer
                 / f"{dataset}.parquet"
             )
@@ -100,7 +110,7 @@ def run_technicals_calc():
                 output_path = (
                     tickers_root
                     / root
-                    / "px"
+                    / px_dir
                     / "sma"
                     / f"sma{period}"
                     / f"{dataset}.parquet"
@@ -158,7 +168,7 @@ def run_technicals_calc():
                 output_path = (
                     tickers_root
                     / root
-                    / "px"
+                    / px_dir
                     / "macd"
                     / macd_folder
                     / component
@@ -214,7 +224,7 @@ def run_technicals_calc():
             output_path = (
                 tickers_root
                 / root
-                / "px"
+                / px_dir
                 / "rsi"
                 / f"rsi{rsi_period}"
                 / f"{dataset}.parquet"
@@ -228,4 +238,4 @@ def run_technicals_calc():
 
 
 if __name__ == "__main__":
-    run_technicals_calc()
+    run_technicals_calc()

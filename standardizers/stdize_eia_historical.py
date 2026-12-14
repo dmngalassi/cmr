@@ -1,18 +1,17 @@
 """Standardize the EIA NYMEX futures backfill into the standard price format.
 
-Input : data/tickers/{CL,RB,HO}/px/eia_historical/raw.parquet
+Input : data/tickers/{CL,RB,HO}/px/eia_historical/fixed/raw.parquet
         (from fetchers/prices/fetch_eia_historical.py)
-Output: data/tickers/{CL,RB,HO}/px/eia_historical/outright.parquet
+Output: data/tickers/{CL,RB,HO}/px/eia_historical/fixed/outright.parquet
         columns: valuedate, asof, type, matkey, mseries, value, uom
 
 EIA only gives contract numbers (1-4), so matkey is derived from the
-exchange expiry rule. EIA contract 1 rolls AT expiry, like our fixed layer:
-    CL    -> 3 business days before the 25th of the month before delivery
-             (25th not a business day -> count from the business day before)
-    RB/HO -> last business day of the month before delivery
-Business day = Mon-Fri minus NYSE holidays (holidays package).
-Validated 171/171 exact vs config/expiry.yaml (CL 12-2026..12-2032,
-RB/HO 12-2026..12-2030) and against EIA/Yahoo rolls 2015-2024.
+rule-based expiry calendar in utils/expiry_rules.py. EIA contract 1 rolls
+AT expiry, like our fixed layer: M1 = first delivery month whose last trade
+date is on or after the valuedate; Mn = M1 + (n-1) months.
+
+Only valuedates from MIN_VALUEDATE are kept: that is the period where the
+rule was validated against EIA/Yahoo rolls. raw.parquet keeps everything.
 
 The data is frozen (EIA stopped after 05-04-2024): an existing
 outright.parquet is never overwritten. Delete it by hand to rebuild.
@@ -20,11 +19,11 @@ outright.parquet is never overwritten. Delete it by hand to rebuild.
 
 from datetime import date
 
-import holidays
 import numpy as np
 import pandas as pd
 import yaml
 
+from utils.expiry_rules import EXPIRY_RULES, expiry_calendar
 from utils.paths import get_config_root, get_tickers_root
 from utils.savers import save_formatted_parquet
 
@@ -39,56 +38,8 @@ STANDARD_COLUMNS = [
     "uom",
 ]
 
-# root -> expiry rule name
-EXPIRY_RULES = {
-    "CL": "cl",
-    "RB": "product",
-    "HO": "product",
-}
-
-
-def _holiday_array(first_year: int, last_year: int) -> np.ndarray:
-    """NYSE holidays as numpy dates, used as a stand-in for NYMEX closures."""
-    return np.array(
-        sorted(holidays.NYSE(years=range(first_year, last_year + 1)).keys()),
-        dtype="datetime64[D]",
-    )
-
-
-def _cl_expiry(year: int, month: int, hols: np.ndarray) -> np.datetime64:
-    """CL: 3 business days before the 25th of the month before delivery."""
-    prev = pd.Period(f"{year}-{month:02d}", freq="M") - 1
-    the_25th = np.datetime64(f"{prev.year}-{prev.month:02d}-25", "D")
-    anchor = np.busday_offset(the_25th, 0, roll="backward", holidays=hols)
-    return np.busday_offset(anchor, -3, holidays=hols)
-
-
-def _product_expiry(year: int, month: int, hols: np.ndarray) -> np.datetime64:
-    """RB/HO: last business day of the month before delivery."""
-    first = np.datetime64(f"{year}-{month:02d}-01", "D")
-    return np.busday_offset(first, -1, roll="forward", holidays=hols)
-
-
-_RULE_FUNCS = {"cl": _cl_expiry, "product": _product_expiry}
-
-
-def _expiry_calendar(
-    rule: str, first: pd.Timestamp, last: pd.Timestamp
-) -> pd.DataFrame:
-    """Rule-based last trade date for every delivery month around [first, last]."""
-    hols = _holiday_array(first.year - 1, last.year + 2)
-    months = pd.period_range(
-        first.to_period("M"), last.to_period("M") + 12, freq="M"
-    )
-    return pd.DataFrame(
-        {
-            "matkey": [f"{p.month:02d}{p.year}" for p in months],
-            "expiry": [
-                pd.Timestamp(_RULE_FUNCS[rule](p.year, p.month, hols))
-                for p in months
-            ],
-        }
-    ).sort_values("expiry", ignore_index=True)
+PX_DIR = ("px", "eia_historical", "fixed")
+MIN_VALUEDATE = pd.Timestamp("2015-01-01")
 
 
 def _assign_matkeys(
@@ -102,15 +53,15 @@ def _assign_matkeys(
 
 
 def run_stdize_eia_historical():
-    """Standardize EIA NYMEX history to px/eia_historical/outright.parquet."""
+    """Standardize EIA NYMEX history to px/eia_historical/fixed/outright.parquet."""
     with (get_config_root() / "futures.yaml").open(encoding="utf-8") as file:
         futures_config = yaml.safe_load(file)
 
     asof = date.today().strftime("%d-%m-%Y")
     tickers_root = get_tickers_root()
 
-    for root, rule in EXPIRY_RULES.items():
-        folder = tickers_root / root / "px" / "eia_historical"
+    for root in EXPIRY_RULES:
+        folder = tickers_root.joinpath(root, *PX_DIR)
         raw_path = folder / "raw.parquet"
         output_path = folder / "outright.parquet"
 
@@ -134,10 +85,11 @@ def run_stdize_eia_historical():
 
         data = raw.copy()
         data["_date"] = pd.to_datetime(data["valuedate"], format="%d-%m-%Y")
+        data = data[data["_date"] >= MIN_VALUEDATE].copy()
         data["mseries"] = pd.to_numeric(data["mseries"]).astype(int)
 
-        calendar = _expiry_calendar(
-            rule, data["_date"].min(), data["_date"].max()
+        calendar = expiry_calendar(
+            root, data["_date"].min(), data["_date"].max()
         )
         data["matkey"] = _assign_matkeys(
             data["_date"], data["mseries"], calendar

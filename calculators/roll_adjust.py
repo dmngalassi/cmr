@@ -27,10 +27,30 @@ MAX_MSERIES = 12
 ROLL_BUSINESS_DAYS_BEFORE_LTD = 3
 
 
-def run_roll_adjust():
-    """Roll-adjust primitive futures and configured synthetic spreads."""
-    with (get_config_root() / "expiry.yaml").open(encoding="utf-8") as file:
-        expiry_config = yaml.safe_load(file)
+def run_roll_adjust(
+    px_dir: str = "px",
+    tickers: list[str] | None = None,
+    files: list[str] | None = None,
+    expiries: dict | None = None,
+):
+    """Roll-adjust primitive futures and configured synthetic spreads.
+
+    Defaults reproduce the daily pipeline (calendars from expiry.yaml).
+    px_dir     : price tree to read/write (e.g. "px/eia_historical")
+    tickers    : restrict roots and synthetic spreads to this list
+    files      : restrict ROLL_FILES keys (e.g. ["outright", "ts12"])
+    expiries   : {root: {matkey: last_trade_date}} used instead of
+                 expiry.yaml; spread calendars are still built from legs.
+    """
+    if expiries is None:
+        with (get_config_root() / "expiry.yaml").open(encoding="utf-8") as file:
+            expiry_config = yaml.safe_load(file)
+    else:
+        expiry_config = expiries
+
+    roll_files = ROLL_FILES
+    if files is not None:
+        roll_files = {name: ROLL_FILES[name] for name in files}
 
     with (get_config_root() / "spreads.yaml").open(encoding="utf-8") as file:
         spreads_config = yaml.safe_load(file)
@@ -50,6 +70,9 @@ def run_roll_adjust():
     # Build synthetic spread calendars from the component leg calendars.
     for section in ("locational_spreads", "crack_spreads"):
         for spread_name, spread_config in spreads_config.get(section, {}).items():
+            if tickers is not None and spread_name not in tickers:
+                continue
+
             roll_rule = spread_config.get("roll_expiry")
             if roll_rule != "earliest_leg":
                 raise ValueError(
@@ -84,7 +107,7 @@ def run_roll_adjust():
             if not common_matkeys:
                 raise ValueError(
                     f"{spread_name}: component legs have no common maturities "
-                    "in expiry.yaml."
+                    "in the expiry calendar."
                 )
 
             ticker_expiries[spread_name] = {
@@ -92,13 +115,20 @@ def run_roll_adjust():
                 for matkey in common_matkeys
             }
 
+    if tickers is not None:
+        ticker_expiries = {
+            ticker: calendar
+            for ticker, calendar in ticker_expiries.items()
+            if ticker in tickers
+        }
+
     for ticker, expiries in ticker_expiries.items():
         print(f"\nRoll-adjusting {ticker}...")
 
-        fixed_root = tickers_root / ticker / "px" / "fixed"
-        radj_root = tickers_root / ticker / "px" / "radj"
+        fixed_root = tickers_root / ticker / px_dir / "fixed"
+        radj_root = tickers_root / ticker / px_dir / "radj"
 
-        for data_type, filename in ROLL_FILES.items():
+        for data_type, filename in roll_files.items():
             input_path = fixed_root / filename
 
             if not input_path.exists():
@@ -326,4 +356,4 @@ def run_roll_adjust():
 
 
 if __name__ == "__main__":
-    run_roll_adjust()
+    run_roll_adjust()
