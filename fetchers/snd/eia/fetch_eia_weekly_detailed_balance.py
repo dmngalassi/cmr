@@ -5,8 +5,9 @@ configured series from the psw02 workbook, and saves:
 
 - local Parquet, one long file per flow, under data/eia/weekly/detailed/
 - checks.parquet with parent vs sum(children) reconciliation
-- Google Sheets raw_<flow> tabs (EIA layout: dates down rows, series across)
-  plus a raw_checks tab with the latest week's reconciliation.
+- Google Sheets raw_<flow> tabs (one row per series: name, series_id, parent,
+  then one column per week, oldest to newest) plus a raw_checks tab with the
+  latest week's reconciliation.
 
 Window: the first run keeps the latest 260 weeks. Later runs keep every week
 already stored and add the new ones (261, 262, ...). Weeks that are still in
@@ -36,7 +37,7 @@ INITIAL_WEEKS = 260
 CHECK_TOLERANCE = 1.0  # EIA rounds every series to the unit, so +/-1 is noise
 WEEKLY_SHEETS = {f"Data {n}" for n in range(1, 12)}  # Data 12-21 are 4-week averages
 FLOWS = ["production", "runs", "stocks", "imports", "exports", "product_supplied"]
-SHEET_HEADER_ROWS = ["name", "series_id", "parent", "uom", "source", "memo"]
+SHEET_ID_COLUMNS = ["name", "series_id", "parent"]
 
 DATA_COLUMNS = [
     "valuedate", "name", "series_id", "value", "flow", "product", "sub_product",
@@ -277,19 +278,20 @@ def _cell(value):
 
 
 def _flow_sheet_values(flow_data: pd.DataFrame, node_order: list[str]) -> list[list]:
-    """EIA layout: header rows describe each series, then one row per week, newest first."""
+    """One row per series (name, series_id, parent), one column per week, oldest to newest."""
     names = [name for name in node_order if name in set(flow_data["name"])]
     meta = flow_data.drop_duplicates("name").set_index("name")
-    wide = flow_data.pivot_table(index="valuedate", columns="name", values="value", aggfunc="first")
-    wide = wide.reindex(columns=names).sort_index(ascending=False)
+    wide = flow_data.pivot_table(index="name", columns="valuedate", values="value", aggfunc="first")
+    wide = wide.reindex(index=names).sort_index(axis=1)
 
-    rows = [
-        [field, *[_cell(name if field == "name" else meta.loc[name, field]) for name in names]]
-        for field in SHEET_HEADER_ROWS
-    ]
-    rows[0][0] = "valuedate \\ name"
-    for week, values in wide.iterrows():
-        rows.append([week.strftime("%Y-%m-%d"), *[_cell(value) for value in values]])
+    rows = [[*SHEET_ID_COLUMNS, *[week.strftime("%Y-%m-%d") for week in wide.columns]]]
+    for name, values in wide.iterrows():
+        rows.append([
+            name,
+            _cell(meta.loc[name, "series_id"]),
+            _cell(meta.loc[name, "parent"]),
+            *[_cell(value) for value in values],
+        ])
     return rows
 
 
