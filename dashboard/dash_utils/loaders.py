@@ -177,3 +177,28 @@ def load_eia_yields() -> pd.DataFrame:
         raise FileNotFoundError(f"EIA yields file not found: {file_path}")
 
     return _read_eia_monthly_parquet(str(file_path), file_path.stat().st_mtime)
+
+
+@st.cache_data(show_spinner=False)
+def _read_eia_summary_parquet(path_str: str, mtime: float) -> pd.DataFrame:
+    """Read an EIA weekly summary parquet (valuedate stored as index), cached."""
+    data = pd.read_parquet(path_str).reset_index()
+    data = data[["valuedate", "name", "value"]].copy()
+    data["valuedate"] = pd.to_datetime(data["valuedate"])
+    data["value"] = pd.to_numeric(data["value"], errors="coerce")
+    return data.sort_values(["name", "valuedate"]).reset_index(drop=True)
+
+
+def load_eia_weekly_summary(dataset: str) -> pd.DataFrame:
+    """Load an EIA weekly summary (Table 1) dataset: valuedate, name, value (kb/d).
+
+    Examples:
+        load_eia_weekly_summary("adjustments")   # crude_adjustment, product_adjustment
+        load_eia_weekly_summary("stock_change")  # crude_commercial/spr_stock_change
+    """
+    file_path = get_data_root() / "eia" / "weekly" / f"{dataset}.parquet"
+
+    if not file_path.exists():
+        raise FileNotFoundError(f"EIA weekly summary file not found: {file_path}")
+
+    return _read_eia_summary_parquet(str(file_path), file_path.stat().st_mtime)

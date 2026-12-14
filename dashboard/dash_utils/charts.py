@@ -179,13 +179,50 @@ def show_price_sma_rsi(
 # ---------------------------------------------------------------------------
 
 CURRENT_YEAR_COLOR = "#d62728"
+MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 AVERAGE_COLOR = "#7f7f7f"
 BAND_FILL = "rgba(127, 127, 127, 0.18)"
 HISTORY_COLORS = ["#c6dbef", "#9ecae1", "#6baed6", "#3182bd", "#08519c",
                   "#08306b", "#4a1486", "#6a51a3", "#807dba", "#9e9ac8"]
 
 
-def show_level_with_bands(data, title, y_axis_title, band_label="±2σ"):
+def _add_month_axis(fig, week_range):
+    """Add a top x-axis with month labels over a week-of-year bottom axis.
+
+    Month ticks sit at the ISO week in which each month starts (approx.:
+    (day of year of the 1st − 1) / 7 + 1, using a non-leap year).
+    """
+    tickvals = [
+        (pd.Timestamp(year=2023, month=month, day=1).dayofyear - 1) / 7 + 1
+        for month in range(1, 13)
+    ]
+    # Invisible trace so the second axis is drawn.
+    fig.add_trace(go.Scatter(
+        x=list(week_range), y=[None, None], xaxis="x2",
+        showlegend=False, hoverinfo="skip",
+    ))
+    fig.update_layout(
+        xaxis2=dict(
+            overlaying="x",
+            side="top",
+            range=list(week_range),
+            tickmode="array",
+            tickvals=tickvals,
+            ticktext=MONTH_LABELS,
+            showgrid=False,
+        ),
+        margin=dict(t=90),
+    )
+
+
+def show_level_with_bands(
+    data,
+    title,
+    y_axis_title,
+    band_label="±2σ",
+    value_label="Level",
+):
     """Plot a level series with its moving average and volatility bands.
 
     `data` columns: valuedate, value, ma, upper, lower.
@@ -214,7 +251,7 @@ def show_level_with_bands(data, title, y_axis_title, band_label="±2σ"):
     fig.add_trace(go.Scatter(
         x=data["valuedate"], y=data["value"],
         mode="lines", line=dict(color=CURRENT_YEAR_COLOR, width=2),
-        name="Level",
+        name=value_label,
     ))
 
     fig.update_layout(
@@ -286,6 +323,7 @@ def show_seasonal(seasonal, title, y_axis_title, show_band=True):
         legend=dict(orientation="h", y=-0.2),
     )
     fig.update_xaxes(range=[1, 52])
+    _add_month_axis(fig, (1, 52))
     st.plotly_chart(fig, width="stretch")
 
 
@@ -319,6 +357,7 @@ def show_deviation(deviation, title, y_axis_title, bullish_when="below"):
         showlegend=False,
     )
     fig.update_xaxes(range=[0.5, 52.5])
+    _add_month_axis(fig, (0.5, 52.5))
     st.plotly_chart(fig, width="stretch")
 
 
@@ -361,6 +400,7 @@ def show_surprise(surprise, title, y_axis_title):
         legend=dict(orientation="h", y=-0.2),
     )
     fig.update_xaxes(range=[0.5, 52.5])
+    _add_month_axis(fig, (0.5, 52.5))
     st.plotly_chart(fig, width="stretch")
 
 
@@ -396,6 +436,8 @@ def show_scorecard(
     caption=None,
     bullish_when="below",
     scale_group_column=None,
+    row_bullish_when=None,
+    height="auto",
 ):
     """Display a coloured summary table.
 
@@ -406,6 +448,11 @@ def show_scorecard(
     bullish_when: "below" (default, stocks) colours values below the center
         green; "above" (demand) colours values above the center green.
     neutral_rows: row labels never coloured (e.g. SPR, where a draw is bearish).
+    height: "auto" sizes the table to show every row without scrolling;
+        pass an int (pixels) or None for Streamlit's default.
+    row_bullish_when: optional {row: "above" | "below"} overriding
+        `bullish_when` for specific rows (e.g. a balance table where more
+        supply is bearish but more runs is bullish).
     scale_group_column: optional column (e.g. "Unit") whose values group rows;
         colour intensity is then scaled within each group, so rows in % are
         not washed out by rows in kb/d.
@@ -432,7 +479,12 @@ def show_scorecard(
             scales[group] = (reference - center).abs().max()
 
         return [
-            _price_impact_color(value, center, scales[groups[row]], bullish_when)
+            _price_impact_color(
+                value,
+                center,
+                scales[groups[row]],
+                (row_bullish_when or {}).get(row, bullish_when),
+            )
             if row in colored_rows
             else ""
             for row, value in column.items()
@@ -443,7 +495,12 @@ def show_scorecard(
     if colored_columns:
         styler = styler.apply(color_column, subset=colored_columns, axis=0)
 
-    st.dataframe(styler, width="stretch")
+    if height == "auto":
+        height = 35 * (len(table) + 1) + 3  # header + rows, no scroll
+    if height is None:
+        st.dataframe(styler, width="stretch")
+    else:
+        st.dataframe(styler, width="stretch", height=height)
     if caption:
         st.caption(caption)
 
@@ -536,6 +593,43 @@ def show_proxy_check(comparison, title, y_axis_title):
     fig.update_layout(
         title=title,
         xaxis_title="Month",
+        yaxis_title=y_axis_title,
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    st.plotly_chart(fig, width="stretch")
+
+
+def show_contributions(contributions, total, title, y_axis_title, total_label="Total"):
+    """Stacked bars of signed contributions with the total as a line.
+
+    contributions: DataFrame indexed by date, one column per component.
+    total: Series indexed by date (the sum the bars explain).
+    """
+    if contributions.empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    fig = go.Figure()
+    for index, column in enumerate(contributions.columns):
+        fig.add_trace(go.Bar(
+            x=contributions.index, y=contributions[column],
+            name=column,
+            marker_color=HISTORY_COLORS[(index * 2 + 2) % len(HISTORY_COLORS)],
+            hovertemplate=f"{column}: %{{y:+,.0f}}<extra></extra>",
+        ))
+    fig.add_trace(go.Scatter(
+        x=total.index, y=total.values,
+        mode="lines+markers",
+        line=dict(color=CURRENT_YEAR_COLOR, width=2),
+        name=total_label,
+        hovertemplate=f"{total_label}: %{{y:+,.0f}}<extra></extra>",
+    ))
+    fig.add_hline(y=0, line_color=AVERAGE_COLOR)
+    fig.update_layout(
+        title=title,
+        barmode="relative",
+        xaxis_title="Week ending",
         yaxis_title=y_axis_title,
         hovermode="x unified",
         legend=dict(orientation="h", y=-0.2),

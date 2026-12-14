@@ -572,3 +572,55 @@ def weekly_metrics(
         "range_pctl": range_pctl,
         "vs_trend": vs_trend,
     }
+
+
+# ---------------------------------------------------------------------------
+# Balance tables
+# ---------------------------------------------------------------------------
+
+def wide_from_series(series_by_label: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Outer-join several [valuedate, value] series into one wide frame.
+
+    Output: index valuedate (sorted), one column per label.
+    """
+    columns = {
+        label: series.set_index("valuedate")["value"]
+        for label, series in series_by_label.items()
+    }
+    return pd.DataFrame(columns).sort_index()
+
+
+def balance_table(
+    wide: pd.DataFrame,
+    rows: list[str],
+    weeks: int = 8,
+    years: int = 4,
+) -> pd.DataFrame:
+    """Rows × latest `weeks` columns (newest first) plus w/w and vs seasonal avg.
+
+    `wide` is indexed by valuedate with one column per balance line. Extra
+    columns: "w/w" (latest − previous) and "vs {years}Y avg" (latest − history
+    average for the same ISO week).
+    """
+    data = wide[rows].dropna(how="all")
+    recent = data.tail(weeks).iloc[::-1]
+
+    table = recent.T
+    table.columns = [f"{date:%d-%b}" for date in recent.index]
+
+    latest = data.iloc[-1]
+    previous = data.iloc[-2] if len(data) > 1 else latest * float("nan")
+    table["w/w"] = latest - previous
+
+    vs_avg = {}
+    for row in rows:
+        series = data[row].dropna().rename("value").rename_axis("valuedate").reset_index()
+        if series.empty:
+            vs_avg[row] = float("nan")
+            continue
+        week = int(add_week_keys(series.tail(1)).iloc[0]["week"])
+        seasonal = build_seasonal_frame(series, years=years)
+        vs_avg[row] = float(series["value"].iloc[-1]) - _at(seasonal, week, "avg")
+    table[f"vs {years}Y avg"] = pd.Series(vs_avg)
+
+    return table

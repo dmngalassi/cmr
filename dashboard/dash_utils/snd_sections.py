@@ -2,6 +2,7 @@ import pandas as pd
 import streamlit as st
 
 from dash_utils.charts import (
+    show_contributions,
     show_deviation,
     show_inputs_vs_capacity,
     show_level_with_bands,
@@ -11,9 +12,14 @@ from dash_utils.charts import (
     show_seasonal,
     show_surprise,
 )
-from dash_utils.loaders import load_eia_weekly, load_eia_yields
+from dash_utils.loaders import (
+    load_eia_weekly,
+    load_eia_weekly_summary,
+    load_eia_yields,
+)
 from dash_utils.transforms import (
     add_vol_bands,
+    balance_table,
     build_seasonal_frame,
     build_surprise_frame,
     combine_series,
@@ -29,6 +35,7 @@ from dash_utils.transforms import (
     to_monthly_mean,
     to_series,
     weekly_metrics,
+    wide_from_series,
 )
 
 
@@ -791,3 +798,270 @@ def render_us_refining_section():
                 f"max miss {stats['max_abs']:.2f} pp · "
                 f"correlation {stats['corr']:.2f}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Crude balance
+# ---------------------------------------------------------------------------
+
+# Adjustment chart: band = rolling mean ± ADJ_BAND_STD × rolling std.
+ADJ_BAND_WINDOW = 26
+ADJ_BAND_STD = 2.0
+
+# Weekly crude balance (EIA WPSR Table 1), kb/d:
+#   production + imports − exports + transfers + adjustment
+#     = refinery runs + commercial stock change + SPR stock change
+CRUDE_BALANCE_ROWS = [
+    "Production",
+    "Imports",
+    "Exports",
+    "Net imports",
+    "Transfers to crude supply",
+    "TOTAL SUPPLY",
+    "Refinery crude runs",
+    "Commercial stock change",
+    "SPR stock change",
+    "TOTAL DISPOSITION",
+    "ADJUSTMENT (unaccounted)",
+]
+# Crude-price view: which direction is bullish for each coloured row.
+CRUDE_BALANCE_BULLISH = {
+    "Production": "below",
+    "Imports": "below",
+    "Exports": "below",  # shown negative: more exports = more negative = bullish
+    "Net imports": "below",
+    "Transfers to crude supply": "below",
+    "TOTAL SUPPLY": "below",
+    "Refinery crude runs": "above",
+    "Commercial stock change": "below",
+    "SPR stock change": "below",
+}
+CRUDE_BALANCE_NEUTRAL = (
+    "TOTAL DISPOSITION",
+    "ADJUSTMENT (unaccounted)",
+)
+
+
+def _crude_balance_wide():
+    """Weekly crude balance lines as a wide frame (index valuedate, kb/d)."""
+    production = load_eia_weekly_summary("production")
+    flows = load_eia_weekly_summary("flows")
+    transfers = load_eia_weekly_summary("transfers")
+    adjustments = load_eia_weekly_summary("adjustments")
+    stock_change = load_eia_weekly_summary("stock_change")
+    runs = load_eia_weekly_summary("refinery_runs")
+
+    wide = wide_from_series({
+        "Production": to_series(production, "crude_production"),
+        "Imports": to_series(flows, "crude_imports"),
+        "Exports": to_series(flows, "crude_exports", scale=-1.0),
+        "Transfers to crude supply": to_series(transfers, "transfer_to_crude"),
+        "Refinery crude runs": to_series(runs, "crude_refinery_input"),
+        "Commercial stock change": to_series(stock_change, "crude_commercial_stock_change"),
+        "SPR stock change": to_series(stock_change, "crude_spr_stock_change"),
+        "ADJUSTMENT (unaccounted)": to_series(adjustments, "crude_adjustment"),
+    })
+
+    # EIA reports transfers to crude supply only from Nov-2023; before that the
+    # balance closes with transfers = 0, so fill the gap with 0.
+    wide["Transfers to crude supply"] = wide["Transfers to crude supply"].fillna(0.0)
+
+    wide["Net imports"] = wide["Imports"] + wide["Exports"]
+    wide["TOTAL SUPPLY"] = (
+        wide["Production"] + wide["Net imports"] + wide["Transfers to crude supply"]
+    )
+    wide["TOTAL DISPOSITION"] = (
+        wide["Refinery crude runs"]
+        + wide["Commercial stock change"]
+        + wide["SPR stock change"]
+    )
+    # Keep only weeks where the core balance lines exist.
+    return wide.dropna(subset=["Production", "Refinery crude runs"])
+
+
+def _series_from_wide(wide, column):
+    """One wide column back to [valuedate, value]."""
+    return (
+        wide[column].dropna().rename("value").rename_axis("valuedate").reset_index()
+    )
+
+
+def render_us_crude_balance_section():
+    """Render the US weekly crude balance tab: balance table and charts."""
+    wide = _crude_balance_wide()
+    if wide.empty:
+        st.info("No crude balance data available.")
+        return
+
+    window = f"{SEASONAL_YEARS}Y"
+    ma = f"{DEMAND_MA_WINDOW}WMA"
+
+    # ---- Balance table
+    header_col, weeks_col = st.columns([3, 1])
+    with header_col:
+        st.subheader(
+            f"US crude balance — week ending {wide.index.max():%d-%m-%Y} (kb/d)"
+        )
+    with weeks_col:
+        weeks = st.radio(
+            "Weeks shown",
+            [8, 13, 26],
+            index=0,
+            horizontal=True,
+            key="US_crude_weeks",
+        )
+
+    table = balance_table(wide, CRUDE_BALANCE_ROWS, weeks=weeks, years=SEASONAL_YEARS)
+    week_columns = [column for column in table.columns if column not in ("w/w", f"vs {window} avg")]
+    formats = {column: "{:,.0f}" for column in week_columns}
+    formats["w/w"] = "{:+,.0f}"
+    formats[f"vs {window} avg"] = "{:+,.0f}"
+
+    show_scorecard(
+        table,
+        formats=formats,
+        centers={"w/w": 0.0, f"vs {window} avg": 0.0},
+        neutral_rows=CRUDE_BALANCE_NEUTRAL,
+        row_bullish_when=CRUDE_BALANCE_BULLISH,
+        caption=(
+            "Crude-price view on w/w and vs-average columns: more supply or a "
+            "stock build = red, more runs or a draw = green. Exports are shown "
+            "negative. Adjustment = EIA 'unaccounted for crude' that closes the "
+            "balance."
+        ),
+    )
+
+    with st.expander("How is this balance built?", expanded=False):
+        st.markdown(
+            f"""
+EIA weekly crude balance (WPSR Table 1), all in kb/d:
+
+**Production + Imports − Exports + Transfers + Adjustment = Refinery runs + Commercial stock change + SPR stock change**
+
+| Line | Definition |
+|---|---|
+| **Production** | Weekly US field production. An EIA estimate, rounded to 100 kb/d and re-benchmarked to monthly data, so steps are often methodology, not real changes. |
+| **Imports / Exports** | Crude imports and exports. Exports are shown negative. |
+| **Net imports** | Imports − exports. |
+| **Transfers to crude supply** | Other liquids (e.g. condensate, unfinished oils) moved into crude supply. Reported from Nov 2023; earlier weeks are 0, and the balance still closes. |
+| **TOTAL SUPPLY** | Production + net imports + transfers. |
+| **Refinery crude runs** | Refiner net input of crude oil. |
+| **Commercial / SPR stock change** | Weekly change in stocks, expressed as a daily rate (Δ stocks / 7). |
+| **TOTAL DISPOSITION** | Runs + commercial stock change + SPR stock change. |
+| **ADJUSTMENT** | EIA's "unaccounted for crude": disposition − supply. A large value means the components don't add up and the stock print is less reliable. |
+
+**w/w** = latest − previous week. **vs {window} avg** = latest − {window} average for the same ISO week.
+"""
+        )
+
+    st.divider()
+
+    # ---- Row 1: stock change decomposition (levels) | adjustment 4WMA with bands
+    left, right = st.columns(2)
+    with left:
+        recent = wide.tail(26)
+        components = pd.DataFrame({
+            "Production": recent["Production"],
+            "Net imports": recent["Net imports"],
+            "Transfers": recent["Transfers to crude supply"],
+            "Adjustment": recent["ADJUSTMENT (unaccounted)"],
+            "− Runs": -recent["Refinery crude runs"],
+        })
+        total = recent["Commercial stock change"] + recent["SPR stock change"]
+        show_contributions(
+            components,
+            total,
+            title="Crude stock change and its components (26W)",
+            y_axis_title="kb/d",
+            total_label="Total stock change (comm. + SPR)",
+        )
+        st.caption(
+            "Bars: production, net imports, transfers and adjustment push stocks "
+            "up; runs (negative) pull them down. Their sum is the total weekly "
+            "stock change (line, commercial + SPR, kb/d)."
+        )
+    with right:
+        adjustment = _series_from_wide(wide, "ADJUSTMENT (unaccounted)")
+        # Band from the raw weekly adjustment; plotted line is its 4WMA.
+        adjustment_plot = add_vol_bands(
+            adjustment, window=ADJ_BAND_WINDOW, n_std=ADJ_BAND_STD,
+        )
+        adjustment_plot["value"] = (
+            adjustment_plot["value"]
+            .rolling(window=DEMAND_MA_WINDOW, min_periods=DEMAND_MA_WINDOW)
+            .mean()
+        )
+        show_level_with_bands(
+            adjustment_plot,
+            title=(
+                f"Crude adjustment — {ma} vs weekly "
+                f"{ADJ_BAND_WINDOW}W mean ±{ADJ_BAND_STD:g}σ"
+            ),
+            y_axis_title="kb/d",
+            band_label=f"±{ADJ_BAND_STD:g}σ (weekly)",
+            value_label=f"Adjustment {ma}",
+        )
+        st.caption(
+            f"Line: {ma} of the adjustment. Shaded band: {ADJ_BAND_WINDOW}-week "
+            f"mean ±{ADJ_BAND_STD:g}σ of the raw weekly adjustment. A {ma} "
+            "drifting toward the band edge means the balance has been "
+            "persistently off for a month: be careful with the stock prints."
+        )
+
+    # ---- Row 2: net imports seasonal | exports seasonal
+    left, right = st.columns(2)
+    with left:
+        show_seasonal(
+            build_seasonal_frame(
+                rolling_mean(_series_from_wide(wide, "Net imports"), window=DEMAND_MA_WINDOW),
+                years=SEASONAL_YEARS,
+            ),
+            title=f"Crude net imports — seasonal ({ma})",
+            y_axis_title="kb/d",
+        )
+    with right:
+        exports = _series_from_wide(wide, "Exports")
+        exports = exports.assign(value=-exports["value"])
+        show_seasonal(
+            build_seasonal_frame(
+                rolling_mean(exports, window=DEMAND_MA_WINDOW),
+                years=SEASONAL_YEARS,
+            ),
+            title=f"Crude exports — seasonal ({ma})",
+            y_axis_title="kb/d",
+        )
+
+    # ---- Row 3: production weekly + 4WMA | runs − supply seasonal
+    left, right = st.columns(2)
+    with left:
+        production = _series_from_wide(wide, "Production")
+        show_raw_and_ma(
+            production.assign(
+                ma=production["value"].rolling(
+                    window=DEMAND_MA_WINDOW, min_periods=DEMAND_MA_WINDOW,
+                ).mean()
+            ),
+            title=f"US crude production — weekly and {ma}",
+            y_axis_title="kb/d",
+            ma_label=ma,
+        )
+        st.caption(
+            "Weekly production is an EIA estimate rounded to 100 kb/d and "
+            "re-benchmarked monthly: steps are often methodology, not real changes."
+        )
+    with right:
+        pull = wide["Refinery crude runs"] - wide["TOTAL SUPPLY"]
+        pull_series = pull.dropna().rename("value").rename_axis("valuedate").reset_index()
+        show_seasonal(
+            build_seasonal_frame(
+                rolling_mean(pull_series, window=DEMAND_MA_WINDOW),
+                years=SEASONAL_YEARS,
+            ),
+            title=f"Runs − total supply — seasonal ({ma})",
+            y_axis_title="kb/d",
+        )
+        st.caption(
+            "Positive = refineries are running more crude than production, net "
+            "imports and transfers provide, so stocks must draw (before the "
+            "adjustment). Negative = implied build."
+        )

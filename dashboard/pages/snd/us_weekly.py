@@ -1,6 +1,7 @@
 import streamlit as st
 
 from dash_utils.snd_sections import (
+    render_us_crude_balance_section,
     render_us_demand_section,
     render_us_refining_section,
     render_us_stocks_section,
@@ -23,6 +24,9 @@ with demand_tab:
 with refining_tab:
     render_us_refining_section()
 
-for tab in (crude_tab, trade_tab):
+with crude_tab:
+    render_us_crude_balance_section()
+
+for tab in (trade_tab,):
     with tab:
         st.info("Coming next.")
