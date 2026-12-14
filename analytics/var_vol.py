@@ -15,7 +15,6 @@ STANDARD_COLUMNS = [
     "uom",
 ]
 
-ROLLING_PERIOD = 10
 VAR_CONFIDENCE_LEVEL = 0.95
 
 METRIC_OUTPUT_FOLDERS = {
@@ -45,6 +44,13 @@ def run_rolling_var_vol_calc():
         output_folder = METRIC_OUTPUT_FOLDERS[metric_name]
         roots = metric_config["roots"]
         datasets = metric_config["datasets"]
+        # Rolling window comes from config/analytics.yaml so the numbers
+        # and the dashboard labels always use the same period.
+        window = int(metric_config["window"])
+        if window < 2:
+            raise ValueError(
+                f"metrics.{metric_name}.window must be >= 2, got {window}."
+            )
 
         for root in roots:
             for dataset in datasets:
@@ -107,8 +113,8 @@ def run_rolling_var_vol_calc():
                     # absolute price changes.
                     data["_metric_value"] = rolling_changes.transform(
                         lambda values: values.rolling(
-                            window=ROLLING_PERIOD,
-                            min_periods=ROLLING_PERIOD,
+                            window=window,
+                            min_periods=window,
                         ).std(ddof=1)
                     )
 
@@ -119,8 +125,8 @@ def run_rolling_var_vol_calc():
                         lambda values: (
                             -values
                             .rolling(
-                                window=ROLLING_PERIOD,
-                                min_periods=ROLLING_PERIOD,
+                                window=window,
+                                min_periods=window,
                             )
                             .quantile(1 - VAR_CONFIDENCE_LEVEL)
                         )
