@@ -8,6 +8,7 @@ from calculators.crack_spreads import run_crack_spreads
 from calculators.roll_adjust import run_roll_adjust
 from analytics.var_vol import run_rolling_var_vol_calc
 from analytics.technicals import run_technicals_calc
+from utils.backup_raw_prices import run_backup_raw_prices
 
 
 def run_main_prices_pipeline():
@@ -18,6 +19,14 @@ def run_main_prices_pipeline():
     try:
         print("Fetch data...")
         run_fetch_finzdata()
+        print("-------------------------------------------------")
+
+        # Back up the only irreplaceable files. A failure here must not stop the pipeline.
+        print("Back up raw prices to Google Sheets...")
+        try:
+            run_backup_raw_prices()
+        except Exception as exc:
+            print(f"WARNING: raw price backup failed: {exc}")
         print("-------------------------------------------------")
 
         print("Standardize data...")

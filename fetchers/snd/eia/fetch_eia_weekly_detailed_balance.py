@@ -30,7 +30,7 @@ from fetchers.snd.eia.fetch_eia_weekly_balance import (
     _execute_with_retries,
     _find_project_root,
 )
-from utils.google_sheets import get_sheets_service
+from utils.google_sheets import get_sheet_id, get_sheets_service
 from utils.savers import save_formatted_parquet
 
 INITIAL_WEEKS = 260
@@ -64,7 +64,7 @@ def _load_detailed_config(config_path: Path) -> dict:
     if not isinstance(nodes, list) or not nodes:
         raise ValueError("config/eia.yaml must contain a non-empty weekly_detailed_balance list.")
 
-    for key in ("weekly_detailed_spreadsheet_id", "weekly_detailed_source_url"):
+    for key in ("weekly_detailed_source_url",):
         if not config.get(key):
             raise ValueError(f"config/eia.yaml is missing {key}.")
 
@@ -416,7 +416,7 @@ def run_eia_weekly_detailed_balance(workbook_path: str | Path | None = None) -> 
         for flow in FLOWS
     }
     tab_values["raw_checks"] = _checks_sheet_values(checks)
-    _write_google_sheets(config["weekly_detailed_spreadsheet_id"], tab_values)
+    _write_google_sheets(get_sheet_id("CMR_EIA_WEEKLY_DETAILED_SHEET_ID"), tab_values)
 
     print("EIA weekly detailed balance fetch completed.")
     return {

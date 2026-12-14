@@ -13,6 +13,8 @@ import yaml
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
+from utils.google_sheets import get_sheet_id
+
 
 def run_jodi_closing_stocks():
     """Pull JODI primary closing stocks and write them to Google Sheets."""
@@ -23,7 +25,7 @@ def run_jodi_closing_stocks():
     unit = "KBBL"
     date_from = "2024-01"
     page_size = 100_000
-    spreadsheet_id = "1cQ_4yhqwdVGr5W4PeI3pLleDtHPnE7JUMyb-6fwkYGY"
+    spreadsheet_id = get_sheet_id("CMR_SND_SHEET_ID")
     sheet_name = "jodi_inventories"
     products = {
         "CRUDEOIL": "Crude Oil",

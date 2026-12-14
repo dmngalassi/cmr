@@ -11,7 +11,7 @@ import time
 import pandas as pd
 import yaml
 from googleapiclient.errors import HttpError
-from utils.google_sheets import get_sheets_service
+from utils.google_sheets import get_sheet_id, get_sheets_service
 
 
 EIA_TABLE_1_XLSX = "https://ir.eia.gov/wpsr/psw01.2.xlsx"
@@ -627,9 +627,7 @@ def run_eia_weekly_balance():
     project_root = _find_project_root()
     config = _load_config(project_root / "config" / "eia.yaml")
     config_series = config["weekly_data"]
-    spreadsheet_id = config.get("google_spreadsheet_id")
-    if not spreadsheet_id:
-        raise ValueError("config/eia.yaml is missing google_spreadsheet_id.")
+    spreadsheet_id = get_sheet_id("CMR_EIA_WEEKLY_SHEET_ID")
 
     with NamedTemporaryFile(suffix=".xlsx", delete=False) as temp_file:
         workbook_path = Path(temp_file.name)

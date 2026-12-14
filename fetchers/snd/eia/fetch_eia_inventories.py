@@ -8,9 +8,10 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 from utils.paths import get_data_root, get_project_root
+from utils.google_sheets import get_sheet_id
 
 
-SPREADSHEET_ID = "1cQ_4yhqwdVGr5W4PeI3pLleDtHPnE7JUMyb-6fwkYGY"
+SPREADSHEET_ID_ENV = "CMR_SND_SHEET_ID"
 
 START_PERIOD = "2024-01"
 END_PERIOD = "2026-10"
@@ -30,6 +31,7 @@ def run_eia_stocks():
     project_root = get_project_root()
     data_root = get_data_root()
     load_dotenv(project_root / ".env")
+    spreadsheet_id = get_sheet_id(SPREADSHEET_ID_ENV)
 
     api_key = os.getenv("EIA_API_KEY")
     if not api_key:
@@ -252,7 +254,7 @@ def run_eia_stocks():
 
     # Create either target tab if it does not already exist.
     spreadsheet = sheets.spreadsheets().get(
-        spreadsheetId=SPREADSHEET_ID,
+        spreadsheetId=spreadsheet_id,
         fields="sheets.properties.title",
     ).execute(num_retries=5)
 
@@ -269,7 +271,7 @@ def run_eia_stocks():
 
     if tabs_to_create:
         sheets.spreadsheets().batchUpdate(
-            spreadsheetId=SPREADSHEET_ID,
+            spreadsheetId=spreadsheet_id,
             body={
                 "requests": [
                     {"addSheet": {"properties": {"title": tab_name}}}
@@ -281,13 +283,13 @@ def run_eia_stocks():
     def replace_tab_values(tab_name, values):
         # Clear this tab's cell values only; other tabs and formatting are preserved.
         sheets.spreadsheets().values().clear(
-            spreadsheetId=SPREADSHEET_ID,
+            spreadsheetId=spreadsheet_id,
             range=f"'{tab_name}'!A:ZZ",
             body={},
         ).execute(num_retries=5)
 
         sheets.spreadsheets().values().update(
-            spreadsheetId=SPREADSHEET_ID,
+            spreadsheetId=spreadsheet_id,
             range=f"'{tab_name}'!A1",
             valueInputOption="RAW",
             body={"values": values},

@@ -1,4 +1,7 @@
+import os
+
 import httplib2
+from dotenv import load_dotenv
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
 from google_auth_httplib2 import AuthorizedHttp
@@ -22,3 +25,12 @@ def get_sheets_service():
         http=AuthorizedHttp(credentials, http=httplib2.Http(timeout=180)),
         cache_discovery=False,
     )
+
+
+def get_sheet_id(env_name: str) -> str:
+    """Return a Google Sheet id stored in the repo's .env (never hardcode sheet ids)."""
+    load_dotenv(get_project_root() / ".env")
+    sheet_id = os.getenv(env_name)
+    if not sheet_id:
+        raise RuntimeError(f"{env_name} is missing from the repo's .env file.")
+    return sheet_id

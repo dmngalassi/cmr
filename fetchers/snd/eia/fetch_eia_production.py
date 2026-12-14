@@ -10,6 +10,7 @@ from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.discovery import build
 
 from utils.paths import get_data_root, get_project_root
+from utils.google_sheets import get_sheet_id
 
 
 def run_eia_production():
@@ -18,7 +19,7 @@ def run_eia_production():
     # --------------------------------------------------------
 
     scopes = ["https://www.googleapis.com/auth/spreadsheets"]
-    spreadsheet_id = "1cQ_4yhqwdVGr5W4PeI3pLleDtHPnE7JUMyb-6fwkYGY"
+    spreadsheet_id = get_sheet_id("CMR_SND_SHEET_ID")
 
     country_tab = "oil_production_by_country"
     group_tab = "oil_production_aggregate"

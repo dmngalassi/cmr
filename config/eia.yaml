@@ -2,7 +2,7 @@
 # dataset selects the local Parquet file. balances selects Google Sheet tabs.
 # Balance-sheet signs are applied only when presenting a series in a balance;
 # Parquet retains the value as reported by EIA.
-google_spreadsheet_id: 1MrovYHwldIS5PLOpiov5Lvg1XFdmC3kmpxC7VxL9vL4
+# Target Google Sheet id: env var CMR_EIA_WEEKLY_SHEET_ID in .env
 
 weekly_data:
   - original_series_name: Weekly U.S. Field Production of Crude Oil (thousand barrels per day)
@@ -295,9 +295,9 @@ weekly_detailed_balance:
   - {name: product_supplied_propane_propylene, series_id: WPRUP_NUS_2, parent: product_supplied_total_products, flow: product_supplied, product: propane_propylene, producer: total, uom: kbd, source: reported, sheet: "Data 10"}
   - {name: product_supplied_other_oils, series_id: WWOUP_NUS_2, parent: product_supplied_total_products, flow: product_supplied, product: other_oils, producer: total, uom: kbd, source: reported, sheet: "Data 10"}
 
-# Weekly detailed balance: source workbook and target spreadsheet ("US balance (detailed)")
+# Weekly detailed balance: source workbook. Target spreadsheet ("US balance (detailed)")
+# id: env var CMR_EIA_WEEKLY_DETAILED_SHEET_ID in .env
 weekly_detailed_source_url: https://ir.eia.gov/wpsr/psw02.2.xlsx
-weekly_detailed_spreadsheet_id: 1TDJjChL56d39hEVWSvsqogC9_PBbKG-OqRS76uBynRk
 
 # EIA Petroleum Supply Monthly (PSM): U.S. refinery yields, percent of refinery
 # input (crude oil + net input of unfinished oils). Fetched by

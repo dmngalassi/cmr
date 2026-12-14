@@ -10,6 +10,7 @@ from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.discovery import build
 
 from utils.paths import get_data_root, get_project_root
+from utils.google_sheets import get_sheet_id
 
 
 def run_eia_demand():
@@ -20,7 +21,7 @@ def run_eia_demand():
     start_period = "2024-01"
     end_period = "2026-10"
 
-    spreadsheet_id = "1cQ_4yhqwdVGr5W4PeI3pLleDtHPnE7JUMyb-6fwkYGY"
+    spreadsheet_id = get_sheet_id("CMR_SND_SHEET_ID")
     tab_name = "oil_demand"
 
     series_names = {
