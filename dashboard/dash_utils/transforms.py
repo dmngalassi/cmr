@@ -378,3 +378,197 @@ def stock_metrics(
         "cover": cover_value,
         "cover_vs_avg": cover_vs_avg,
     }
+
+
+# ---------------------------------------------------------------------------
+# Demand transforms
+# ---------------------------------------------------------------------------
+
+def rolling_mean(series: pd.DataFrame, window: int = 4) -> pd.DataFrame:
+    """Trailing `window`-report mean as [valuedate, value] (NaN rows dropped)."""
+    result = series.sort_values("valuedate").reset_index(drop=True).copy()
+    result["value"] = result["value"].rolling(window=window, min_periods=window).mean()
+    return result.dropna(subset=["value"]).reset_index(drop=True)
+
+
+def demand_metrics(
+    series: pd.DataFrame,
+    years: int = 4,
+    ma_window: int = 4,
+    trend_weeks: int = 4,
+) -> dict[str, float]:
+    """Latest-week summary metrics for one weekly demand series (kb/d).
+
+    Keys: ma, ma_ww, vs_avg, range_pctl, vs_trend.
+    Seasonal comparisons use the moving average (MA); ma_ww = MA − previous MA.
+    """
+    nan = float("nan")
+    keys = ("ma", "ma_ww", "vs_avg", "range_pctl", "vs_trend")
+    series = series.sort_values("valuedate").reset_index(drop=True)
+    ma = rolling_mean(series, window=ma_window)
+    if ma.empty:
+        return {key: nan for key in keys}
+
+    week = int(add_week_keys(ma.tail(1)).iloc[0]["week"])
+    latest_ma = float(ma["value"].iloc[-1])
+    ma_ww = (
+        latest_ma - float(ma["value"].iloc[-2])
+        if len(ma) > 1
+        else nan
+    )
+
+    seasonal = build_seasonal_frame(ma, years=years)
+    avg = _at(seasonal, week, "avg")
+    low = _at(seasonal, week, "min")
+    high = _at(seasonal, week, "max")
+
+    range_pctl = (
+        min(max((latest_ma - low) / (high - low) * 100, 0.0), 100.0)
+        if pd.notna(low) and pd.notna(high) and high > low
+        else nan
+    )
+
+    raw = series["value"]
+    previous = raw.iloc[-(trend_weeks + 1):-1]
+    vs_trend = (
+        float(raw.iloc[-1]) - float(previous.mean())
+        if len(previous) == trend_weeks
+        else nan
+    )
+
+    return {
+        "ma": latest_ma,
+        "ma_ww": ma_ww,
+        "vs_avg": latest_ma - avg,
+        "range_pctl": range_pctl,
+        "vs_trend": vs_trend,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Refining transforms
+# ---------------------------------------------------------------------------
+
+def combine_series(terms: list[tuple[pd.DataFrame, float]]) -> pd.DataFrame:
+    """Signed sum of several [valuedate, value] series on their common dates.
+
+    Example: combine_series([(finished, +1), (ethanol, -1)]) = finished − ethanol.
+    """
+    combined = None
+    for index, (series, sign) in enumerate(terms):
+        term = series[["valuedate", "value"]].rename(columns={"value": f"t{index}"})
+        term[f"t{index}"] = term[f"t{index}"] * sign
+        combined = term if combined is None else combined.merge(term, on="valuedate")
+
+    value_columns = [column for column in combined.columns if column != "valuedate"]
+    combined["value"] = combined[value_columns].sum(axis=1, min_count=len(value_columns))
+    return (
+        combined[["valuedate", "value"]]
+        .dropna(subset=["value"])
+        .sort_values("valuedate")
+        .reset_index(drop=True)
+    )
+
+
+def ratio_series(
+    numerator: pd.DataFrame,
+    denominator: pd.DataFrame,
+    window: int = 1,
+    scale: float = 100.0,
+) -> pd.DataFrame:
+    """scale × sum(numerator) / sum(denominator) over trailing `window` reports.
+
+    window=1 gives the plain weekly ratio; window=4 a 4-week yield, which is
+    smoother than averaging weekly ratios. Output: [valuedate, value].
+    """
+    merged = numerator.merge(denominator, on="valuedate", suffixes=("_num", "_den"))
+    merged = merged.sort_values("valuedate").reset_index(drop=True)
+    num = merged["value_num"].rolling(window=window, min_periods=window).sum()
+    den = merged["value_den"].rolling(window=window, min_periods=window).sum()
+    merged["value"] = scale * num / den
+    return (
+        merged.dropna(subset=["value"])[["valuedate", "value"]]
+        .reset_index(drop=True)
+    )
+
+
+def to_monthly_mean(series: pd.DataFrame) -> pd.DataFrame:
+    """Average weekly observations by the calendar month of `valuedate`.
+
+    Output valuedate is the first day of the month.
+    """
+    result = series.copy()
+    result["valuedate"] = result["valuedate"].dt.to_period("M").dt.to_timestamp()
+    return result.groupby("valuedate", as_index=False)["value"].mean()
+
+
+def compare_series(proxy: pd.DataFrame, official: pd.DataFrame) -> pd.DataFrame:
+    """Align a proxy with an official series: [valuedate, proxy, official, diff]."""
+    merged = proxy.merge(official, on="valuedate", suffixes=("_proxy", "_official"))
+    merged = merged.rename(columns={
+        "value_proxy": "proxy",
+        "value_official": "official",
+    })
+    merged["diff"] = merged["proxy"] - merged["official"]
+    return merged.sort_values("valuedate").reset_index(drop=True)
+
+
+def comparison_stats(comparison: pd.DataFrame) -> dict[str, float]:
+    """Bias, mean absolute miss, max absolute miss and correlation of a comparison."""
+    nan = float("nan")
+    data = comparison.dropna(subset=["proxy", "official"])
+    if data.empty:
+        return {"n": 0, "bias": nan, "mae": nan, "max_abs": nan, "corr": nan}
+    return {
+        "n": int(len(data)),
+        "bias": float(data["diff"].mean()),
+        "mae": float(data["diff"].abs().mean()),
+        "max_abs": float(data["diff"].abs().max()),
+        "corr": float(data["proxy"].corr(data["official"])) if len(data) > 2 else nan,
+    }
+
+
+def weekly_metrics(
+    series: pd.DataFrame,
+    years: int = 4,
+    trend_weeks: int = 4,
+) -> dict[str, float]:
+    """Latest-week metrics for any weekly series.
+
+    Keys: latest, ww, vs_avg, range_pctl, vs_trend.
+    """
+    nan = float("nan")
+    series = series.sort_values("valuedate").reset_index(drop=True)
+    if series.empty:
+        return {key: nan for key in ("latest", "ww", "vs_avg", "range_pctl", "vs_trend")}
+
+    week = int(add_week_keys(series.tail(1)).iloc[0]["week"])
+    latest = float(series["value"].iloc[-1])
+
+    changes = weekly_change(series)["value"]
+    ww = float(changes.iloc[-1]) if len(changes) else nan
+
+    seasonal = build_seasonal_frame(series, years=years)
+    avg = _at(seasonal, week, "avg")
+    low = _at(seasonal, week, "min")
+    high = _at(seasonal, week, "max")
+    range_pctl = (
+        min(max((latest - low) / (high - low) * 100, 0.0), 100.0)
+        if pd.notna(low) and pd.notna(high) and high > low
+        else nan
+    )
+
+    previous = series["value"].iloc[-(trend_weeks + 1):-1]
+    vs_trend = (
+        latest - float(previous.mean())
+        if len(previous) == trend_weeks
+        else nan
+    )
+
+    return {
+        "latest": latest,
+        "ww": ww,
+        "vs_avg": latest - avg,
+        "range_pctl": range_pctl,
+        "vs_trend": vs_trend,
+    }

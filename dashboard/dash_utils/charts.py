@@ -289,17 +289,20 @@ def show_seasonal(seasonal, title, y_axis_title, show_band=True):
     st.plotly_chart(fig, width="stretch")
 
 
-def show_deviation(deviation, title, y_axis_title):
+def show_deviation(deviation, title, y_axis_title, bullish_when="below"):
     """Bar chart of current-year deviation from the seasonal average.
 
-    `deviation` columns: week, value.
+    `deviation` columns: week, value. Bars are green when bullish for price:
+    below zero for stocks (bullish_when="below"), above zero for demand
+    (bullish_when="above").
     """
     if deviation.empty:
         st.info("No observations are available for this selection.")
         return
 
+    bullish_sign = 1 if bullish_when == "above" else -1
     colors = [
-        "#2ca02c" if value >= 0 else CURRENT_YEAR_COLOR
+        "#2ca02c" if value * bullish_sign > 0 else CURRENT_YEAR_COLOR
         for value in deviation["value"]
     ]
     fig = go.Figure(go.Bar(
@@ -369,16 +372,19 @@ BULLISH_RGB = (44, 160, 44)
 BEARISH_RGB = (214, 39, 40)
 
 
-def _price_impact_color(value, center, scale):
-    """Green when below center (bullish), red when above (bearish).
+def _price_impact_color(value, center, scale, bullish_when="below"):
+    """Colour a cell by price impact relative to `center`.
 
+    bullish_when="below": below center is green (e.g. stocks).
+    bullish_when="above": above center is green (e.g. demand).
     Opacity grows with distance from center, capped at 0.6.
     """
     if pd.isna(value) or not scale:
         return ""
     distance = value - center
     alpha = min(abs(distance) / scale, 1.0) * 0.6
-    red, green, blue = BEARISH_RGB if distance > 0 else BULLISH_RGB
+    is_bullish = distance > 0 if bullish_when == "above" else distance < 0
+    red, green, blue = BULLISH_RGB if is_bullish else BEARISH_RGB
     return f"background-color: rgba({red}, {green}, {blue}, {alpha:.2f})"
 
 
@@ -388,15 +394,21 @@ def show_scorecard(
     centers,
     neutral_rows=(),
     caption=None,
+    bullish_when="below",
+    scale_group_column=None,
 ):
     """Display a coloured summary table.
 
     table: DataFrame indexed by row label (e.g. product).
     formats: {column: format string}, e.g. {"w/w": "{:+,.1f}"}.
-    centers: {column: neutral value} for coloured columns: values below the
-        center are green (bullish), above are red (bearish). Columns not in
+    centers: {column: neutral value} for coloured columns. Columns not in
         `centers` are left uncoloured.
+    bullish_when: "below" (default, stocks) colours values below the center
+        green; "above" (demand) colours values above the center green.
     neutral_rows: row labels never coloured (e.g. SPR, where a draw is bearish).
+    scale_group_column: optional column (e.g. "Unit") whose values group rows;
+        colour intensity is then scaled within each group, so rows in % are
+        not washed out by rows in kb/d.
     """
     if table.empty:
         st.info("No observations are available for this selection.")
@@ -406,10 +418,21 @@ def show_scorecard(
 
     def color_column(column):
         center = centers[column.name]
-        reference = table.loc[colored_rows, column.name]
-        scale = (reference - center).abs().max()
+        if scale_group_column is None:
+            groups = {row: "all" for row in table.index}
+        else:
+            groups = table[scale_group_column].to_dict()
+
+        scales = {}
+        for group in set(groups.values()):
+            group_rows = [
+                row for row in colored_rows if groups[row] == group
+            ]
+            reference = table.loc[group_rows, column.name]
+            scales[group] = (reference - center).abs().max()
+
         return [
-            _price_impact_color(value, center, scale)
+            _price_impact_color(value, center, scales[groups[row]], bullish_when)
             if row in colored_rows
             else ""
             for row, value in column.items()
@@ -423,3 +446,98 @@ def show_scorecard(
     st.dataframe(styler, width="stretch")
     if caption:
         st.caption(caption)
+
+
+def show_raw_and_ma(data, title, y_axis_title, ma_label="4WMA"):
+    """Plot a noisy raw series (thin) with its moving average (bold).
+
+    `data` columns: valuedate, value, ma.
+    """
+    if data.empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["value"],
+        mode="lines", line=dict(color=AVERAGE_COLOR, width=1),
+        opacity=0.6, name="Weekly",
+    ))
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["ma"],
+        mode="lines", line=dict(color=CURRENT_YEAR_COLOR, width=2.5),
+        name=ma_label,
+    ))
+    fig.update_layout(
+        title=title,
+        xaxis_title="Value date",
+        yaxis_title=y_axis_title,
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    st.plotly_chart(fig, width="stretch")
+
+
+def show_inputs_vs_capacity(data, title, y_axis_title):
+    """Plot gross inputs against capacity, shading the spare capacity.
+
+    `data` columns: valuedate, inputs, capacity.
+    """
+    if data.empty:
+        st.info("No observations are available for this selection.")
+        return
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["capacity"],
+        mode="lines", line=dict(color=AVERAGE_COLOR, dash="dash"),
+        name="Capacity",
+    ))
+    fig.add_trace(go.Scatter(
+        x=data["valuedate"], y=data["inputs"],
+        mode="lines", line=dict(color=CURRENT_YEAR_COLOR, width=2),
+        fill="tonexty", fillcolor=BAND_FILL,
+        name="Gross inputs",
+    ))
+    fig.update_layout(
+        title=title,
+        xaxis_title="Value date",
+        yaxis_title=y_axis_title,
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    st.plotly_chart(fig, width="stretch")
+
+
+def show_proxy_check(comparison, title, y_axis_title):
+    """Plot an official monthly series against our proxy.
+
+    `comparison` columns: valuedate, proxy, official, diff.
+    """
+    if comparison.empty:
+        st.info("No overlapping months between the proxy and the official data.")
+        return
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=comparison["valuedate"], y=comparison["official"],
+        mode="lines+markers", line=dict(color=AVERAGE_COLOR, width=2),
+        marker=dict(size=4),
+        name="EIA PSM (official)",
+    ))
+    fig.add_trace(go.Scatter(
+        x=comparison["valuedate"], y=comparison["proxy"],
+        mode="lines+markers", line=dict(color=CURRENT_YEAR_COLOR, dash="dash"),
+        marker=dict(size=4),
+        customdata=comparison[["diff"]],
+        name="Weekly proxy (monthly avg)",
+        hovertemplate="%{y:.1f}<br>Diff: %{customdata[0]:+.2f} pp<extra></extra>",
+    ))
+    fig.update_layout(
+        title=title,
+        xaxis_title="Month",
+        yaxis_title=y_axis_title,
+        hovermode="x unified",
+        legend=dict(orientation="h", y=-0.2),
+    )
+    st.plotly_chart(fig, width="stretch")

@@ -298,3 +298,25 @@ weekly_detailed_balance:
 # Weekly detailed balance: source workbook and target spreadsheet ("US balance (detailed)")
 weekly_detailed_source_url: https://ir.eia.gov/wpsr/psw02.2.xlsx
 weekly_detailed_spreadsheet_id: 1TDJjChL56d39hEVWSvsqogC9_PBbKG-OqRS76uBynRk
+
+# EIA Petroleum Supply Monthly (PSM): U.S. refinery yields, percent of refinery
+# input (crude oil + net input of unfinished oils). Fetched by
+# fetchers/snd/eia/fetch_eia_yields.py via API v2 route petroleum/pnp/pct.
+monthly_yields:
+  api_route: petroleum/pnp/pct
+  start_period: "2021-01"
+  series:
+    - original_series_name: U.S. Refinery Yield of Finished Motor Gasoline (Percent)
+      series_id: MGFRYUS3
+      name: yield_gasoline_finished
+      product: gasoline
+
+    - original_series_name: U.S. Refinery Yield of Distillate Fuel Oil (Percent)
+      series_id: MDIRYUS3
+      name: yield_distillate
+      product: distillate
+
+    - original_series_name: U.S. Refinery Yield of Kerosene-Type Jet Fuel (Percent)
+      series_id: MKJRYUS3
+      name: yield_jet_kero
+      product: jet_kero

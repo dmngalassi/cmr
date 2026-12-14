@@ -151,3 +151,29 @@ def load_eia_weekly(flow: str) -> pd.DataFrame:
         raise FileNotFoundError(f"EIA weekly data file not found: {file_path}")
 
     return _read_eia_weekly_parquet(str(file_path), file_path.stat().st_mtime)
+
+
+@st.cache_data(show_spinner=False)
+def _read_eia_monthly_parquet(path_str: str, mtime: float) -> pd.DataFrame:
+    """Read an EIA monthly long-format parquet (cached on file mtime)."""
+    data = pd.read_parquet(
+        path_str,
+        columns=["valuedate", "name", "product", "value", "uom"],
+    )
+    data["valuedate"] = pd.to_datetime(data["valuedate"])
+    data["value"] = pd.to_numeric(data["value"], errors="coerce")
+    return data.sort_values(["name", "valuedate"]).reset_index(drop=True)
+
+
+def load_eia_yields() -> pd.DataFrame:
+    """Load EIA PSM monthly U.S. refinery yields (valuedate, name, product, value, uom).
+
+    `value` is a percent of refinery input; `product` is gasoline, distillate
+    or jet_kero.
+    """
+    file_path = get_data_root() / "eia" / "monthly" / "yields.parquet"
+
+    if not file_path.exists():
+        raise FileNotFoundError(f"EIA yields file not found: {file_path}")
+
+    return _read_eia_monthly_parquet(str(file_path), file_path.stat().st_mtime)
