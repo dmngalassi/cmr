@@ -175,9 +175,22 @@ Template per strategy: thesis · instrument · signal · layers · params · exi
   - **trend_p80 IS (15-12-2026):** CL net_R +41.5 (swing_p80 +43.1, fast10_p80 +28.0); HO +12.2 (swing +14.9, fast +16.7). Same winning/losing years (CL 2018/20/21; HO 2018 −6.1R on 25 trades of 2.7 days avg = whipsaw on flips). **No improvement → not a candidate**, not revealed. Useful result: CL is positive on all 3 exit profiles (+28 / +43 / +41R), so the edge sits in the entry signal, not in the exit tuning.
   - **Expectation for OOS (2022–Apr-24):** CL swing_p80 most likely to hold; HO likely to fail. 2022 (extreme backwardation, vol spike, Mar-22 reversal) is the stress test.
   - **Hypotheses, not tested (no tuning before reveal):** (1) `trend` profile (no TP, exit on flip) may suit the regime nature better; (2) same-day roll (`roll_mode: reenter_same_day`) to remove the 1-day flat gap; (3) roll-down vs beta decomposition per trade: expected roll-down ≈ (M1−M2) at entry × days_held / days to roll, rest = beta.
+- **OOS verdict (revealed 15-12-2026, 2022 – Apr-24; sets now frozen).** Rule fixed before reveal: OOS net_R > 0 and OOS Sharpe ≥ ½ IS.
+
+    | set × ticker | IS Sharpe / net_R | OOS Sharpe / net_R | bar | result |
+    |---|---|---|---|---|
+    | CL swing_p80 | 0.77 / 43.1 | 0.13 / 3.1 | 0.39 | **FAIL** (positive, below bar) |
+    | CL fast10_p80 | 0.57 / 28.0 | 0.84 / 16.5 | 0.29 | PASS |
+    | HO fast10_p80 | 0.37 / 16.7 | 1.03 / 22.6 | 0.19 | PASS |
+    | HO swing_p80 | 0.28 / 14.9 | 0.95 / 21.6 | 0.14 | PASS |
+
+  - **Pre-reveal expectation was wrong** (expected CL swing pass, HO fail). With ~2.3y OOS the Sharpe SE ≈ 0.65, so the ranking between sets is noise; ALL-period Sharpe 0.47–0.64 on all four.
+  - **OOS PnL is one episode:** 2022 Q1 (invasion squeeze, extreme backwardation, long side) = CL fast +17.6R, HO fast +22.9R, HO swing +26.5R of the OOS total. Outside Q1-22 all four are flat to slightly negative (2023 −0.4 … −4.0R). Shorts ≈ 0 OOS (no glut episode). Same pattern as IS (2018, 2020, 2021).
+  - **What r2v p80 really is:** an episodic regime-capture trade (long in squeezes, short in gluts) with a small bleed in between; positive skew, trend-like. Not a steady carry harvest. Sizing/expectations must reflect long flat periods.
+  - **Status after OOS:** CL fast10_p80, HO fast10_p80, HO swing_p80 → not rejected; candidates for live paper tracking (live data from Nov-26). CL swing_p80 → failed the rule; kept for reference. No promotion from curiosity reveals of other sets.
 - **Risks:** curve can flip fast (2020 contango, 2022 squeeze); threshold ±1 to be checked against the r2v distribution.
 - **Extension (later):** curve-carry ranking: each day hold the x with the highest |r2v|.
-- **Status:** IS reviewed 15-12-2026; OOS reveal pending for `swing_p80`, `fast10_p80` (CL, HO); `trend_p80` tested on IS, no improvement, not revealed.
+- **Status:** IS reviewed 15-12-2026; OOS revealed 15-12-2026: CL fast10_p80, HO fast10_p80, HO swing_p80 pass; CL swing_p80 fails. Next: live paper tracking.
 
 ### 2.2 Seasonal mean reversion (`seas`)
 - **Thesis:** when a window's move is extreme vs the same window in past years, the seasonal is over/under-priced and tends to revert.
