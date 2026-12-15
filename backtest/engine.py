@@ -253,8 +253,9 @@ def _save_pnl(daily, ticker, dataset, strategy, is_end, out_dir):
     pnl = pnl.sort_values(["_date", "mseries"])
 
     saved = save_table(pnl, out_dir / "pnl" / f"{dataset}.parquet", PNL_COLUMNS)
-    summary = pnl.groupby("sample")["net_pnl"].sum().round(0).to_dict()
-    print(f"{ticker} {strategy} pnl: {len(pnl):,} rows, net by sample {summary} -> {saved}")
+    # Console shows IS only: OOS is revealed through the report.
+    is_net = round(pnl.loc[pnl["sample"] == "IS", "net_pnl"].sum())
+    print(f"{ticker} {strategy} pnl: {len(pnl):,} rows, IS net {is_net:,} -> {saved}")
 
 
 def _save_trades(trades, ticker, dataset, strategy, is_end, out_dir):
@@ -269,8 +270,9 @@ def _save_trades(trades, ticker, dataset, strategy, is_end, out_dir):
     tr["strategy"], tr["ticker"], tr["dataset"] = strategy, ticker, dataset
 
     saved = save_table(tr, out_dir / "trades" / f"{dataset}.parquet", TRADE_COLUMNS)
-    reasons = tr["exit_reason"].value_counts().to_dict()
-    print(f"{ticker} {strategy} trades: {len(tr):,} ({reasons}) -> {saved}")
+    is_trades = tr.loc[tr["sample"] == "IS"]
+    reasons = is_trades["exit_reason"].value_counts().to_dict()
+    print(f"{ticker} {strategy} trades: IS {len(is_trades):,} ({reasons}) -> {saved}")
 
 
 if __name__ == "__main__":
