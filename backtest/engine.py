@@ -84,7 +84,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
         * size
     )
     sl, tp = ex["sl_var"], ex["tp_var"]
-    max_hold = int(ex["max_hold"])
+    max_hold = ex["max_hold"]                    # None = no max hold (exit by TP/SL/roll)
     exit_on_flip = bool(ex["exit_on_flip"])
 
     daily, trades = [], []
@@ -115,7 +115,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
                 reason = "SL"
             elif tp is not None and move >= tp * pos["var"]:
                 reason = "TP"
-            elif pos["days"] >= max_hold:
+            elif max_hold is not None and pos["days"] >= int(max_hold):
                 reason = "MAXHOLD"
             elif row["matkey"] != pos["matkey"]:
                 reason = "ROLL"

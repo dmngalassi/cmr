@@ -38,6 +38,8 @@ def signal_r2v(
     threshold: float | None = None,
     pct: float | None = None,
     window: int | None = None,
+    lookback_years: int | None = None,
+    min_years: int | None = None,
 ) -> pd.DataFrame:
     """Roll-to-VaR carry on curve point x (trade Mx+1).
 
@@ -52,6 +54,11 @@ def signal_r2v(
         observations up to and including t.
         +1 if r2v >= hi and r2v > 0 (top carry of the last year, backwardated)
         -1 if r2v <= lo and r2v < 0 (bottom carry, in contango)
+    threshold_mode "seasonal_pct" (removes spec/seasonal curve shape, e.g. RVP):
+        hi/lo = pct / (1 - pct) quantiles of the daily r2v observed while
+        holding a contract of the SAME delivery month in the previous
+        `lookback_years` years (needs >= `min_years` of them; no current-year
+        data, so no look-ahead). Same sign rule as rolling_pct.
 
     Returns one row per date: _date, mseries, matkey, signal_value, signal.
     """
@@ -96,10 +103,55 @@ def signal_r2v(
         lo = rolling.quantile(1 - pct)
         out.loc[(r2v >= hi) & (r2v > 0), "signal"] = 1
         out.loc[(r2v <= lo) & (r2v < 0), "signal"] = -1
+    elif threshold_mode == "seasonal_pct":
+        hi, lo = _seasonal_bands(out, pct, lookback_years, min_years)
+        out.loc[(r2v >= hi) & (r2v > 0), "signal"] = 1
+        out.loc[(r2v <= lo) & (r2v < 0), "signal"] = -1
     else:
         raise ValueError(f"Unknown threshold_mode '{threshold_mode}'.")
     out["signal_value"] = out["signal_value"].round(4)
     return out[["_date", "mseries", "matkey", "signal_value", "signal"]]
+
+
+def _seasonal_bands(
+    out: pd.DataFrame,
+    pct: float,
+    lookback_years: int,
+    min_years: int,
+) -> tuple[pd.Series, pd.Series]:
+    """Per-row p(pct)/p(1-pct) of r2v from same-delivery-month contracts of
+    the previous `lookback_years` years. NaN when fewer than `min_years`."""
+    month = out["matkey"].str[:2].astype(int)
+    year = out["matkey"].str[2:].astype(int)
+    valid = out["signal_value"].notna()
+
+    bands = {}
+    for (m, y) in set(zip(month, year)):
+        pool_mask = valid & (month == m) & (year < y) & (year >= y - lookback_years)
+        if year[pool_mask].nunique() < min_years:
+            bands[(m, y)] = (float("nan"), float("nan"))
+            continue
+        pool = out.loc[pool_mask, "signal_value"]
+        bands[(m, y)] = (pool.quantile(pct), pool.quantile(1 - pct))
+
+    keys = list(zip(month, year))
+    hi = pd.Series([bands[k][0] for k in keys], index=out.index)
+    lo = pd.Series([bands[k][1] for k in keys], index=out.index)
+    return hi, lo
+
+
+def apply_blackout(signals: pd.DataFrame, months: list[int] | None) -> pd.DataFrame:
+    """Force signal = 0 when the held contract's delivery month is blacked out.
+
+    Used for spec-driven curve kinks that are not carry, e.g. RBOB: holding
+    Apr (M1 Mar winter grade / M2 Apr summer grade) or Oct (Sep summer / Oct
+    winter). signal_value is kept so the chart still shows what was skipped.
+    """
+    if not months:
+        return signals
+    held_month = signals["matkey"].str[:2].astype(int)
+    signals.loc[held_month.isin(months), "signal"] = 0
+    return signals
 
 
 def _build_r2v(ticker: str, source: str, params: dict) -> pd.DataFrame:
@@ -119,10 +171,13 @@ def _build_r2v(ticker: str, source: str, params: dict) -> pd.DataFrame:
             threshold=p.get("threshold"),
             pct=p.get("pct"),
             window=p.get("window"),
+            lookback_years=p.get("lookback_years"),
+            min_years=p.get("min_years"),
         )
         for x in p["x"]
     ]
-    return pd.concat(frames, ignore_index=True)
+    signals = pd.concat(frames, ignore_index=True)
+    return apply_blackout(signals, (p.get("blackout_months") or {}).get(ticker))
 
 
 # strategy name -> builder(ticker, source, params) -> signal frame

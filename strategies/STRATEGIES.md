@@ -66,8 +66,8 @@ Exit profiles (fixed before testing; tune a profile for all its strategies, neve
 | Profile | For | SL | TP | Max hold | Exit on signal flip |
 |---|---|---|---|---|---|
 | `fast` | mean reversion, short-term carry | 1.5 VaR | 1.5 VaR | 10d | no |
-| `swing` | carry | 3 VaR (sweep: 2.5) | 3 VaR | 21d | no |
-| `trend` | trend / momentum | 3 VaR | none | 60d (= until roll) | yes |
+| `swing` | carry | 3 VaR (sweep: 2.5) | 3 VaR | none (= until roll) | no |
+| `trend` | trend / momentum | 3 VaR | none | none (= until roll) | yes |
 
 Why 3 VaR on swing: stops scale with √horizon. 1.5 × √(21/5) ≈ 3. 3 VaR ≈ 5σ daily ≈ 1σ monthly move; noise alone touches it ~28% of the time in 21d (vs ~45% for 1.5 VaR in 10d).
 
@@ -118,7 +118,9 @@ Template per strategy: thesis · instrument · signal · layers · params · exi
 - **Param sets:**
   - `fast10` (fixed ±1.0, profile `fast`): only 9 IS trades. ±1 sits outside the IS 5–95% range of r2v (−0.70 … +0.35). Kept for the record.
   - `fast10_p80` (`threshold_mode: rolling_pct`, pct 0.8, window 252, profile `fast`): long if r2v ≥ trailing-1y p80 **and** > 0; short if ≤ p20 **and** < 0. Regime-adaptive, no look-ahead, 1y warm-up.
-  - Next: `swing21` (profile `swing`) to compare horizons.
+  - `swing`, `swing_p80` (profile `swing`): 3 VaR TP/SL, no max hold → held until the roll unless a 3-VaR move. Purest carry test.
+  - `fast10_p80_bo`, `swing_p80_bo`: the p80 sets + `blackout_months: {RB: [4, 10], RB_CL: [4, 10]}` → no signal while holding an Apr or Oct RBOB contract as M2 (M1/M2 straddles the RVP switch: Mar/Apr winter→summer ≈ −0.21 USD/gal, Sep/Oct summer→winter ≈ +0.19, curve of 11-12-2026). Defined from the **spec calendar, not from PnL**. HO/HO_CL: no blackout (same spec all year; winter shape is demand, i.e. real information).
+  - Tried and removed (15-12-2026): `fast10_seas`/`swing_seas` (`threshold_mode: seasonal_pct`, bands from same delivery month in previous 5y). Underperformed on IS and only starts on 2018 contracts. Code mode kept in `signals.py`.
 - **IS finding (CL 2015–2021):** median r2v −0.10; contango dominates (2015, 2016, 2020), backwardation in 2018 and 2021, so carry rules are short-biased on this sample. Check PnL isn't just 2015/2020 (a directional bet wearing a carry label).
 - **Risks:** curve can flip fast (2020 contango, 2022 squeeze); threshold ±1 to be checked against the r2v distribution.
 - **Extension (later):** curve-carry ranking: each day hold the x with the highest |r2v|.

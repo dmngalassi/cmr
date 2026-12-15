@@ -21,21 +21,21 @@ global:
 # from the next settle if the signal is still on.
 exit_profiles:
   fast:  {sl_var: 1.5, tp_var: 1.5,  max_hold: 10, exit_on_flip: false}
-  swing: {sl_var: 3.0, tp_var: 3.0,  max_hold: 21, exit_on_flip: false}
-  trend: {sl_var: 3.0, tp_var: null, max_hold: 60, exit_on_flip: true}
+  swing: {sl_var: 3.0, tp_var: 3.0,  max_hold: null, exit_on_flip: false}   # hold until roll
+  trend: {sl_var: 3.0, tp_var: null, max_hold: null, exit_on_flip: true}
 
 strategies:
   r2v:
     param_sets:
       fast10:
-        tickers: [CL]
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
         dataset: outright
         x: [1]                  # r2v_x = (Mx - Mx+1) / VaR(Mx+1); trade Mx+1
         threshold_mode: fixed
         threshold: 1.0
         exit_profile: fast
       fast10_p80:
-        tickers: [CL]
+        tickers: [CL, HO, HO_CL]
         dataset: outright
         x: [1]
         threshold_mode: rolling_pct   # long >= trailing p80 and > 0; short <= p20 and < 0
@@ -43,17 +43,39 @@ strategies:
         window: 252                   # trailing observations (~1y), incl. t
         exit_profile: fast
       swing:
-        tickers: [CL]
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
         dataset: outright
         x: [1]
         threshold_mode: fixed
         threshold: 1.0
-        exit_profile: swing           # 3 VaR TP/SL, max hold 21d (capped by roll)
+        exit_profile: swing           # 3 VaR TP/SL, no max hold: until roll
       swing_p80:
-        tickers: [CL]
+        tickers: [CL, HO, HO_CL]
         dataset: outright
         x: [1]
         threshold_mode: rolling_pct
         pct: 0.8
         window: 252
+        exit_profile: swing
+      fast10_p80_bo:
+        tickers: [RB, RB_CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # No signal while holding these delivery months (Mx+1 matkey month):
+        # RBOB grade switch inside M1-M2: Mar/Apr (winter->summer), Sep/Oct (summer->winter).
+        blackout_months: {RB: [4, 10], RB_CL: [4, 10]}
+        exit_profile: fast
+      swing_p80_bo:
+        tickers: [RB, RB_CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # No signal while holding these delivery months (Mx+1 matkey month):
+        # RBOB grade switch inside M1-M2: Mar/Apr (winter->summer), Sep/Oct (summer->winter).
+        blackout_months: {RB: [4, 10], RB_CL: [4, 10]}
         exit_profile: swing

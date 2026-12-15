@@ -25,6 +25,16 @@ def get_pages():
                 title="ULSD",
                 icon=":material/delivery_truck_speed:",
             ),
+            st.Page(
+                "pages/prices/pdo_cracks.py",
+                title="Cracks",
+                icon=":material/factory:",
+            ),
+            st.Page(
+                "pages/prices/pdo_brent_wti.py",
+                title="Brent-WTI",
+                icon=":material/compare_arrows:",
+            ),
         ],
         "Supply & Demand": [
             st.Page(
@@ -41,7 +51,7 @@ def get_pages():
         "SST": [
             st.Page(
                 "pages/sst/sst_results.py",
-                title="Strategy results",
+                title="BT Results",
                 icon=":material/query_stats:",
             ),
         ],

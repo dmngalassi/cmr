@@ -201,6 +201,33 @@ def _chart_trades(
     st.plotly_chart(fig, use_container_width=True)
 
 
+SEASONS = {12: "Winter", 1: "Winter", 2: "Winter", 3: "Spring", 4: "Spring", 5: "Spring",
+           6: "Summer", 7: "Summer", 8: "Summer", 9: "Autumn", 10: "Autumn", 11: "Autumn"}
+
+
+def _chart_pnl_by_season(pnl: pd.DataFrame):
+    """Net PnL (in-market days) by delivery season of the matkey held."""
+    held = pnl[pnl["lots"] != 0].copy()
+    if held.empty:
+        st.info("No days in the market for this selection.")
+        return
+    held["season"] = held["matkey"].str[:2].astype(int).map(SEASONS)
+    grouped = (
+        held.groupby("season")
+        .agg(net_pnl=("net_pnl", "sum"), days=("net_pnl", "size"))
+        .reindex(["Winter", "Spring", "Summer", "Autumn"])
+        .fillna(0)
+    )
+    fig = go.Figure(go.Bar(
+        x=grouped.index, y=grouped["net_pnl"],
+        marker_color=["#2ca02c" if v >= 0 else "#d62728" for v in grouped["net_pnl"]],
+        customdata=grouped["days"],
+        hovertemplate="%{x}: $%{y:,.0f}<br>%{customdata:.0f} days in market<extra></extra>",
+    ))
+    fig.update_layout(height=320, yaxis_tickformat=",.0f", margin=dict(t=20))
+    st.plotly_chart(fig, use_container_width=True)
+
+
 # ---------------------------------------------------------------------------
 # Section
 # ---------------------------------------------------------------------------
@@ -283,15 +310,17 @@ def render_sst_results_section():
 
     # --- KPIs
     metrics = _metrics(pnl, trades)
-    k = st.columns(8)
-    k[0].metric("Net PnL", _fmt_usd(metrics["Net PnL"]))
-    k[1].metric("Sharpe", "—" if pd.isna(metrics["Sharpe"]) else f"{metrics['Sharpe']:.2f}")
-    k[2].metric("Max DD", _fmt_usd(metrics["Max DD"]))
-    k[3].metric("Hit rate", _fmt_pct(metrics["Hit rate"]))
-    k[4].metric("Trades", f"{metrics['Trades']:,}")
-    k[5].metric("Avg $/trade", _fmt_usd(metrics["Avg $/trade"]))
-    k[6].metric("Avg days held", "—" if pd.isna(metrics["Avg days held"]) else f"{metrics['Avg days held']:.1f}")
-    k[7].metric("Days in mkt", _fmt_pct(metrics["Days in mkt"]))
+    # Two rows of 4: performance on top, trading activity below.
+    top = st.columns(4)
+    top[0].metric("Net PnL", _fmt_usd(metrics["Net PnL"]))
+    top[1].metric("Sharpe", "—" if pd.isna(metrics["Sharpe"]) else f"{metrics['Sharpe']:.2f}")
+    top[2].metric("Max DD", _fmt_usd(metrics["Max DD"]))
+    top[3].metric("Hit rate", _fmt_pct(metrics["Hit rate"]))
+    bottom = st.columns(4)
+    bottom[0].metric("Trades", f"{metrics['Trades']:,}")
+    bottom[1].metric("Avg $/trade", _fmt_usd(metrics["Avg $/trade"]))
+    bottom[2].metric("Avg days held", "—" if pd.isna(metrics["Avg days held"]) else f"{metrics['Avg days held']:.1f}")
+    bottom[3].metric("Days in mkt", _fmt_pct(metrics["Days in mkt"]))
     st.caption("Sharpe on all days (flat days = 0), daily net PnL × √252. Costs included.")
 
     # --- Equity
@@ -310,9 +339,9 @@ def render_sst_results_section():
         _chart_trades(price, trades, signals, threshold,
                       f"{ticker} {dataset} M{mseries} radj — entries ▲▼, exits ✕", unit)
 
-    # --- Breakdown
-    b1, b2 = st.columns(2)
-    with b1:
+    # --- Breakdown: tables on top, charts below
+    t1, t2 = st.columns(2)
+    with t1:
         st.subheader("By exit reason")
         if len(trades):
             by_reason = trades.groupby("exit_reason").agg(
@@ -322,6 +351,7 @@ def render_sst_results_section():
                 avg_days=("days_held", "mean"),
             ).round(1)
             st.dataframe(by_reason, use_container_width=True)
+    with t2:
         st.subheader("Re-entries vs first entries")
         if len(trades):
             by_reentry = trades.groupby("is_reentry").agg(
@@ -330,7 +360,9 @@ def render_sst_results_section():
                 hit_rate=("net_pnl", lambda s: (s > 0).mean()),
             ).round(2)
             st.dataframe(by_reentry, use_container_width=True)
-    with b2:
+
+    c1, c2 = st.columns(2)
+    with c1:
         st.subheader("Net PnL by year")
         by_year = pnl.groupby(pnl["valuedate"].dt.year)["net_pnl"].sum()
         fig = go.Figure(go.Bar(
@@ -339,10 +371,17 @@ def render_sst_results_section():
         ))
         fig.update_layout(height=320, yaxis_tickformat=",.0f", margin=dict(t=20))
         st.plotly_chart(fig, use_container_width=True)
+    with c2:
+        st.subheader("Net PnL by season")
+        _chart_pnl_by_season(pnl)
+        st.caption(
+            "By delivery month of the contract held (matkey), not trade date. "
+            "Winter Dec–Feb, Spring Mar–May, Summer Jun–Aug, Autumn Sep–Nov."
+        )
 
     # --- Trades table
     st.subheader("Trades")
     show = trades.copy()
     for column in ("entry_date", "exit_date"):
-        show[column] = show[column].dt.strftime("%d-%m-%Y")
+        show[column] = pd.to_datetime(show[column]).dt.strftime("%d-%m-%Y")
     st.dataframe(show, use_container_width=True, hide_index=True)
