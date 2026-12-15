@@ -7,8 +7,8 @@ Reads/writes data/tickers/<ticker>/px/eia_historical/{fixed,radj,vol,var,...}
 using the same calculators as the live pipeline, restricted to what M1-M4
 EIA data supports:
     tickers      : CL, RB, HO + cracks RB_CL, HO_CL   (no Brent at EIA)
-    time spreads : ts12                              (ts26/JJ/DD need > M4)
-    roll adjust  : outright, ts12; calendars from the expiry rule
+    time spreads : ts12, ts14 (single M1-M4 series)  (ts26/JJ/DD need > M4)
+    roll adjust  : outright, ts12, ts14; calendars from the expiry rule
                    (utils/expiry_rules.py), same 3-weekday roll convention
 Step 0 checks the rule against expiry.yaml and stops on any mismatch.
 """
@@ -34,8 +34,8 @@ PX_DIR = "px/eia_historical"
 ROOTS = list(EXPIRY_RULES)            # CL, RB, HO
 CRACKS = ["RB_CL", "HO_CL"]
 TICKERS = ROOTS + CRACKS
-TIME_SPREADS = ["ts12"]
-DATASETS = ["outright", "ts12"]
+TIME_SPREADS = ["ts12", "ts14"]
+DATASETS = ["outright", "ts12", "ts14"]
 
 
 def _rule_expiries() -> dict:

@@ -5,6 +5,12 @@ time_spreads:
     near_start: 1
     far_start: 2
 
+  ts14:
+    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    method: sliding_mseries
+    near_start: 1
+    far_start: 4
+
   ts26:
     tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
     method: sliding_mseries
