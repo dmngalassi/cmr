@@ -75,7 +75,8 @@ def load_indicator_data(
     """Load a volatility, VaR, SMA, RSI, or MACD dataset.
 
     Examples:
-        load_indicator_data("CL", "vol", "outright")
+        load_indicator_data("CL", "vol", "outright", parameter="vol10")
+        load_indicator_data("CL", "var", "outright", parameter="var60")
         load_indicator_data("CL", "sma", "outright", parameter="sma20")
         load_indicator_data("CL", "macd", "outright",
                             parameter="macd12_26_9", component="signal")
@@ -97,11 +98,11 @@ def load_indicator_data(
 
     file_path: Path = get_tickers_root() / ticker / "px" / indicator_folders[indicator]
 
-    if indicator in {"sma", "rsi", "macd"}:
+    if indicator in {"vol", "var", "sma", "rsi", "macd"}:
         if not parameter:
             raise ValueError(
                 f"'{indicator}' requires a parameter folder, "
-                "for example 'sma20' or 'rsi14'."
+                "for example 'vol60', 'var10', 'sma20' or 'rsi14'."
             )
         file_path = file_path / parameter
 

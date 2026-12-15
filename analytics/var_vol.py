@@ -30,6 +30,9 @@ def run_rolling_var_vol_calc(
 ):
     """Calculate rolling volatility and historical VaR for configured datasets.
 
+    One file per configured window: px/vol/vol<w>/<dataset>.parquet and
+    px/var/var<w>/<dataset>.parquet.
+
     Defaults reproduce the daily pipeline. px_dir points at another price
     tree (e.g. "px/eia_historical"); roots/datasets override the yaml lists.
     """
@@ -54,12 +57,14 @@ def run_rolling_var_vol_calc(
         metric_datasets = (
             datasets if datasets is not None else metric_config["datasets"]
         )
-        # Rolling window comes from config/analytics.yaml so the numbers
-        # and the dashboard labels always use the same period.
-        window = int(metric_config["window"])
-        if window < 2:
+        # Rolling windows come from config/analytics.yaml so the numbers
+        # and the dashboard labels always use the same periods.
+        windows = [int(window) for window in metric_config["windows"]]
+        bad_windows = [window for window in windows if window < 2]
+        if bad_windows:
             raise ValueError(
-                f"metrics.{metric_name}.window must be >= 2, got {window}."
+                f"metrics.{metric_name}.windows must all be >= 2, "
+                f"got {bad_windows}."
             )
 
         for root in metric_roots:
@@ -114,81 +119,103 @@ def run_rolling_var_vol_calc(
                     data.groupby("_mseries")["_value"].diff()
                 )
 
-                rolling_changes = data.groupby(
-                    "_mseries"
-                )["_daily_change"]
-
-                if metric_name == "volatility":
-                    # Unannualized rolling standard deviation of daily
-                    # absolute price changes.
-                    data["_metric_value"] = rolling_changes.transform(
-                        lambda values: values.rolling(
-                            window=window,
-                            min_periods=window,
-                        ).std(ddof=1)
+                for window in windows:
+                    _save_metric_for_window(
+                        data=data,
+                        metric_name=metric_name,
+                        window=window,
+                        output_path=(
+                            tickers_root
+                            / root
+                            / px_dir
+                            / output_folder
+                            / f"{output_folder}{window}"
+                            / f"{dataset}.parquet"
+                        ),
+                        label=f"{root} {dataset} {metric_name} {window}D",
+                        source_layer=source_layer,
                     )
 
-                else:
-                    # Historical one-day VaR: negate the lower-tail
-                    # percentile so losses are shown as positive values.
-                    data["_metric_value"] = rolling_changes.transform(
-                        lambda values: (
-                            -values
-                            .rolling(
-                                window=window,
-                                min_periods=window,
-                            )
-                            .quantile(1 - VAR_CONFIDENCE_LEVEL)
-                        )
-                    ).clip(lower=0)
 
-                result = data.loc[
-                    data["_metric_value"].notna(),
-                    STANDARD_COLUMNS,
-                ].copy()
+def _save_metric_for_window(
+    data: pd.DataFrame,
+    metric_name: str,
+    window: int,
+    output_path,
+    label: str,
+    source_layer: str,
+):
+    """Compute one rolling metric for one window and save it.
 
-                # Replace input prices with the calculated risk measure.
-                result["asof"] = pd.Timestamp.today().strftime("%d-%m-%Y")
-                result["value"] = data.loc[
-                    data["_metric_value"].notna(),
-                    "_metric_value",
-                ].round(3).to_numpy()
+    Skips (no file written) when no mseries has `window` daily changes yet,
+    e.g. a 90D window on a short live history.
+    """
+    rolling_changes = data.groupby("_mseries")["_daily_change"]
 
-                result["mseries"] = result["mseries"].astype(int)
-                result["value"] = result["value"].astype(float)
+    if metric_name == "volatility":
+        # Unannualized rolling standard deviation of daily
+        # absolute price changes.
+        metric_values = rolling_changes.transform(
+            lambda values: values.rolling(
+                window=window,
+                min_periods=window,
+            ).std(ddof=1)
+        )
 
-                result["_sort_date"] = pd.to_datetime(
-                    result["valuedate"],
-                    format="%d-%m-%Y",
+    else:
+        # Historical one-day VaR: negate the lower-tail
+        # percentile so losses are shown as positive values.
+        metric_values = rolling_changes.transform(
+            lambda values: (
+                -values
+                .rolling(
+                    window=window,
+                    min_periods=window,
                 )
-                result = (
-                    result.sort_values(
-                        ["_sort_date", "mseries"],
-                        ascending=[False, True],
-                    )
-                    .drop(columns="_sort_date")
-                    .reset_index(drop=True)
-                )
+                .quantile(1 - VAR_CONFIDENCE_LEVEL)
+            )
+        ).clip(lower=0)
 
-                output_path = (
-                    tickers_root
-                    / root
-                    / px_dir
-                    / output_folder
-                    / f"{dataset}.parquet"
-                )
+    valid = metric_values.notna()
+    if not valid.any():
+        print(
+            f"{label}: skipped, fewer than {window} daily changes "
+            "in every mseries (no file written)."
+        )
+        return
 
-                saved_path = save_formatted_parquet(
-                    result,
-                    output_path,
-                    STANDARD_COLUMNS,
-                )
+    result = data.loc[valid, STANDARD_COLUMNS].copy()
 
-                print(
-                    f"{root} {dataset} {metric_name}: saved "
-                    f"{len(result):,} rows from {source_layer} "
-                    f"to {saved_path}"
-                )
+    # Replace input prices with the calculated risk measure.
+    result["asof"] = pd.Timestamp.today().strftime("%d-%m-%Y")
+    result["value"] = metric_values[valid].round(3).to_numpy()
+
+    result["mseries"] = result["mseries"].astype(int)
+    result["value"] = result["value"].astype(float)
+
+    result["_sort_date"] = pd.to_datetime(
+        result["valuedate"],
+        format="%d-%m-%Y",
+    )
+    result = (
+        result.sort_values(
+            ["_sort_date", "mseries"],
+            ascending=[False, True],
+        )
+        .drop(columns="_sort_date")
+        .reset_index(drop=True)
+    )
+
+    saved_path = save_formatted_parquet(
+        result,
+        output_path,
+        STANDARD_COLUMNS,
+    )
+
+    print(
+        f"{label}: saved {len(result):,} rows from {source_layer} "
+        f"to {saved_path}"
+    )
 
 
 if __name__ == "__main__":

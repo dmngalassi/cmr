@@ -1,0 +1,35 @@
+# Systematic strategies: signals -> backtest -> report.
+# Framework and rules: strategies/STRATEGIES.md, .claude/rules/trading.md
+# Iterate freely on IS. Once OOS is revealed for a param_set (report),
+# it is frozen: changes go into a new param_set name (the runner refuses).
+
+global:
+  budget_var_usd: 100000        # 1-day VaR budget per trade
+  # Contract size in the price's uom (config/futures.yaml): CL USD/bbl x 1,000 bbl;
+  # RB/HO USD/gal x 42,000 gal; cracks are built in USD/bbl (legs x42) -> 1,000 bbl.
+  contract_size: {CL: 1000, RB: 42000, HO: 42000, RB_CL: 1000, HO_CL: 1000}
+  var_parameter: var60          # px/<source>/var/<var_parameter>/<dataset>.parquet
+  sample_split:
+    is_end: 31-12-2021          # valuedate/entry_date <= is_end -> IS, else OOS
+  # Cost per side of one outright lot, in the price's uom = 1 tick:
+  # CL 0.01 USD/bbl ($10); RB/HO 0.0001 USD/gal ($4.20);
+  # cracks = both legs in USD/bbl: 0.01 + 0.0001 x 42 = 0.0142 ($14.20).
+  cost_per_side: {CL: 0.01, RB: 0.0001, HO: 0.0001, RB_CL: 0.0142, HO_CL: 0.0142}
+  legs_per_dataset: {outright: 1, ts12: 2}   # calendar spread = 2x the outright cost
+
+# Positions are always closed on the roll (radj matkey change); re-entry
+# from the next settle if the signal is still on.
+exit_profiles:
+  fast:  {sl_var: 1.5, tp_var: 1.5,  max_hold: 10, exit_on_flip: false}
+  swing: {sl_var: 3.0, tp_var: 3.0,  max_hold: 21, exit_on_flip: false}
+  trend: {sl_var: 3.0, tp_var: null, max_hold: 60, exit_on_flip: true}
+
+strategies:
+  r2v:
+    param_sets:
+      fast10:
+        tickers: [CL]
+        dataset: outright
+        x: [1]                  # r2v_x = (Mx - Mx+1) / VaR(Mx+1); trade Mx+1
+        threshold: 1.0
+        exit_profile: fast

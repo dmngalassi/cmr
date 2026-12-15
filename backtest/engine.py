@@ -1,0 +1,277 @@
+"""Strategy-agnostic backtest engine: signals -> daily PnL and trades.
+
+Timing (the only place with a lag):
+    signal known at settle t  ->  entry at settle t+1  ->  first PnL on t+1 -> t+2.
+Per day, for an open position:
+    PnL_t = side * lots * radj change_t * contract_size   (size in the price's uom)
+    exits checked at settle t, in order: SL -> TP -> MAXHOLD -> ROLL -> FLIP
+    (SL/TP on the cumulative radj change since entry, in multiples of the
+    entry VaR; ROLL = held matkey changes; FLIP uses the signal of t-1).
+Sizing: lots = floor(budget / (VaR_{t-1} * contract_size)), fixed at entry.
+Costs: cost_per_side * legs * contract_size * lots, on entry and on exit.
+No entry on the same day as an exit; re-entry from the next settle.
+"""
+
+import math
+
+import pandas as pd
+
+from backtest.io import (
+    DATE_FORMAT,
+    load_px,
+    resolve_params,
+    sample_label,
+    save_table,
+    sst_dir,
+    write_params_snapshot,
+)
+
+
+PNL_COLUMNS = [
+    "valuedate",
+    "strategy",
+    "ticker",
+    "dataset",
+    "mseries",
+    "matkey",        # contract the day's PnL was earned on
+    "lots",          # signed position held over (t-1, t]
+    "radj_chg",
+    "gross_pnl",
+    "cost",
+    "net_pnl",
+    "cum_pnl",
+    "sample",
+]
+
+TRADE_COLUMNS = [
+    "trade_id",
+    "strategy",
+    "ticker",
+    "dataset",
+    "mseries",
+    "matkey",
+    "entry_date",
+    "exit_date",
+    "side",
+    "lots",
+    "entry_signal_value",
+    "entry_var",
+    "days_held",
+    "exit_reason",   # SL / TP / MAXHOLD / ROLL / FLIP / END (still open at data end)
+    "is_reentry",
+    "gross_pnl",
+    "cost",
+    "net_pnl",
+    "sample",
+]
+
+
+def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
+    """Run the day-by-day state machine on one (ticker, dataset, mseries).
+
+    series: sorted by _date with columns
+        _date, matkey, value (radj), var, signal, signal_value
+    Returns (daily_rows, trade_rows) as lists of dicts.
+    """
+    g = params["global"]
+    ex = params["exit"]
+    ticker = params["_ticker"]
+    size = float(g["contract_size"][ticker])      # bbl (USD/bbl) or gal (USD/gal)
+    budget = float(g["budget_var_usd"])
+    cost_per_lot = (
+        float(g["cost_per_side"][ticker])
+        * int(g["legs_per_dataset"][params["params"]["dataset"]])
+        * size
+    )
+    sl, tp = ex["sl_var"], ex["tp_var"]
+    max_hold = int(ex["max_hold"])
+    exit_on_flip = bool(ex["exit_on_flip"])
+
+    daily, trades = [], []
+    pos = None                 # open trade state
+    last_exit_day = None       # index of the last exit
+    last_exit_side = 0
+
+    rows = series.reset_index(drop=True)
+    for i in range(1, len(rows)):
+        prev, row = rows.iloc[i - 1], rows.iloc[i]
+        chg = row["value"] - prev["value"]
+        chg = 0.0 if pd.isna(chg) else float(chg)
+        gross = cost = 0.0
+        held_lots = 0
+        pnl_matkey = prev["matkey"]
+
+        # 1. Mark the open position to the settle of t, then check exits.
+        if pos is not None:
+            held_lots = pos["side"] * pos["lots"]
+            gross = held_lots * chg * size
+            pos["gross"] += gross
+            pos["cum_chg"] += chg
+            pos["days"] += 1
+
+            move = pos["side"] * pos["cum_chg"]          # price units in our favour
+            reason = None
+            if move <= -sl * pos["var"]:
+                reason = "SL"
+            elif tp is not None and move >= tp * pos["var"]:
+                reason = "TP"
+            elif pos["days"] >= max_hold:
+                reason = "MAXHOLD"
+            elif row["matkey"] != pos["matkey"]:
+                reason = "ROLL"
+            elif exit_on_flip and prev["signal"] != pos["side"]:
+                reason = "FLIP"
+
+            if reason:
+                exit_cost = cost_per_lot * pos["lots"]
+                cost += exit_cost
+                pos["cost"] += exit_cost
+                trades.append(_close(pos, row["_date"], reason))
+                last_exit_day, last_exit_side = i, pos["side"]
+                pos = None
+
+        # 2. Flat (and not exited today): enter on yesterday's signal.
+        elif last_exit_day != i:
+            side = int(prev["signal"])
+            var = prev["var"]
+            if side != 0 and pd.notna(var) and var > 0:
+                lots = math.floor(budget / (var * size))
+                if lots >= 1:
+                    entry_cost = cost_per_lot * lots
+                    cost += entry_cost
+                    pos = {
+                        "side": side,
+                        "lots": lots,
+                        "var": float(var),
+                        "matkey": row["matkey"],
+                        "entry_date": row["_date"],
+                        "signal_value": prev["signal_value"],
+                        "is_reentry": last_exit_day == i - 1 and last_exit_side == side,
+                        "cum_chg": 0.0,
+                        "days": 0,
+                        "gross": 0.0,
+                        "cost": entry_cost,
+                    }
+
+        daily.append(
+            {
+                "_date": row["_date"],
+                "matkey": pnl_matkey if held_lots else row["matkey"],
+                "lots": held_lots,
+                "radj_chg": round(chg, 4),
+                "gross_pnl": gross,
+                "cost": cost,
+            }
+        )
+
+    if pos is not None:   # still open at the end of the data: mark-to-market
+        trades.append(_close(pos, rows.iloc[-1]["_date"], "END"))
+
+    return daily, trades
+
+
+def _close(pos: dict, exit_date, reason: str) -> dict:
+    return {
+        "matkey": pos["matkey"],
+        "entry_date": pos["entry_date"],
+        "exit_date": exit_date,
+        "side": pos["side"],
+        "lots": pos["lots"],
+        "entry_signal_value": pos["signal_value"],
+        "entry_var": pos["var"],
+        "days_held": pos["days"],
+        "exit_reason": reason,
+        "is_reentry": bool(pos["is_reentry"]),
+        "gross_pnl": round(pos["gross"], 2),
+        "cost": round(pos["cost"], 2),
+        "net_pnl": round(pos["gross"] - pos["cost"], 2),
+    }
+
+
+def run_backtest(
+    strategy: str = "r2v",
+    param_set: str = "fast10",
+    source: str = "eia_historical",
+    tickers: list[str] | None = None,
+):
+    """Backtest saved signals for one strategy/param_set.
+
+    Reads  .../<param_set>/signals/<dataset>.parquet + radj + var layers.
+    Writes .../<param_set>/pnl/<dataset>.parquet and trades/<dataset>.parquet.
+    """
+    params = resolve_params(strategy, param_set)
+    dataset = params["params"]["dataset"]
+    is_end = params["global"]["sample_split"]["is_end"]
+    tickers = tickers or params["params"]["tickers"]
+
+    for ticker in tickers:
+        write_params_snapshot(params, source, ticker)   # frozen after OOS reveal
+        out_dir = sst_dir(source, ticker, strategy, param_set)
+
+        signals = pd.read_parquet(out_dir / "signals" / f"{dataset}.parquet")
+        signals["_date"] = pd.to_datetime(signals["valuedate"], format=DATE_FORMAT)
+        radj = load_px(ticker, source, "radj", dataset)
+        var = load_px(ticker, source, f"var/{params['global']['var_parameter']}", dataset)
+
+        all_daily, all_trades = [], []
+        for mseries, sig in signals.groupby("mseries"):
+            series = (
+                radj.loc[radj["mseries"] == mseries, ["_date", "matkey", "value"]]
+                .merge(
+                    var.loc[var["mseries"] == mseries, ["_date", "value"]].rename(
+                        columns={"value": "var"}
+                    ),
+                    on="_date",
+                    how="left",
+                )
+                .merge(sig[["_date", "signal", "signal_value"]], on="_date", how="left")
+                .sort_values("_date")
+            )
+            series["signal"] = series["signal"].fillna(0).astype(int)
+
+            daily, trades = simulate_series(series, {**params, "_ticker": ticker})
+            for record in daily:
+                record["mseries"] = int(mseries)
+            for record in trades:
+                record["mseries"] = int(mseries)
+            all_daily += daily
+            all_trades += trades
+
+        _save_pnl(all_daily, ticker, dataset, strategy, is_end, out_dir)
+        _save_trades(all_trades, ticker, dataset, strategy, is_end, out_dir)
+
+
+def _save_pnl(daily, ticker, dataset, strategy, is_end, out_dir):
+    pnl = pd.DataFrame(daily).sort_values(["mseries", "_date"])
+    pnl["net_pnl"] = pnl["gross_pnl"] - pnl["cost"]
+    pnl["cum_pnl"] = pnl.groupby("mseries")["net_pnl"].cumsum()
+    for column in ("gross_pnl", "cost", "net_pnl", "cum_pnl"):
+        pnl[column] = pnl[column].round(2)
+    pnl["valuedate"] = pnl["_date"].dt.strftime(DATE_FORMAT)
+    pnl["strategy"], pnl["ticker"], pnl["dataset"] = strategy, ticker, dataset
+    pnl["sample"] = sample_label(pnl["_date"], is_end)
+    pnl = pnl.sort_values(["_date", "mseries"])
+
+    saved = save_table(pnl, out_dir / "pnl" / f"{dataset}.parquet", PNL_COLUMNS)
+    summary = pnl.groupby("sample")["net_pnl"].sum().round(0).to_dict()
+    print(f"{ticker} {strategy} pnl: {len(pnl):,} rows, net by sample {summary} -> {saved}")
+
+
+def _save_trades(trades, ticker, dataset, strategy, is_end, out_dir):
+    if not trades:
+        print(f"{ticker} {strategy}: no trades, trades file not written.")
+        return
+    tr = pd.DataFrame(trades).sort_values(["mseries", "entry_date"])
+    tr["sample"] = sample_label(tr["entry_date"], is_end)
+    tr["trade_id"] = range(1, len(tr) + 1)
+    tr["entry_date"] = tr["entry_date"].dt.strftime(DATE_FORMAT)
+    tr["exit_date"] = tr["exit_date"].dt.strftime(DATE_FORMAT)
+    tr["strategy"], tr["ticker"], tr["dataset"] = strategy, ticker, dataset
+
+    saved = save_table(tr, out_dir / "trades" / f"{dataset}.parquet", TRADE_COLUMNS)
+    reasons = tr["exit_reason"].value_counts().to_dict()
+    print(f"{ticker} {strategy} trades: {len(tr):,} ({reasons}) -> {saved}")
+
+
+if __name__ == "__main__":
+    run_backtest()

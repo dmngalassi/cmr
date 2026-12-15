@@ -1,13 +1,13 @@
 metrics:
   volatility:
     source_layer: radj
-    window: 10            # rolling window, trading days
+    windows: [10, 60, 90]   # rolling windows, trading days; first = dashboard default
     roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
     datasets: [outright, ts12, ts14, ts26]
 
   historical_var:
     source_layer: radj
-    window: 10            # rolling window, trading days
+    windows: [10, 60, 90]   # rolling windows, trading days; first = dashboard default
     roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
     datasets: [outright, ts12, ts14, ts26]
 
@@ -17,7 +17,7 @@ technical_indicators:
   datasets: [outright, ts12, ts14, ts26]
 
   sma:
-    periods: [5, 10, 20]
+    periods: [5, 10, 20, 50]
 
   macd:
     fast_period: 12

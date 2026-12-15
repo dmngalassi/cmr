@@ -169,12 +169,11 @@ def render_technicals_risk_section(ticker, product_name):
     rsi_period = technical_config["rsi"]["period"]
 
     metrics_config = analytics_config["metrics"]
-    vol_window = metrics_config["volatility"]["window"]
-    var_window = metrics_config["historical_var"]["window"]
-    vol_label = f"{vol_window}D rolling vol"
-    var_label = f"1D 95% VaR ({var_window}D window)"
+    vol_windows = metrics_config["volatility"]["windows"]
+    var_windows = metrics_config["historical_var"]["windows"]
+    risk_windows = [w for w in vol_windows if w in var_windows]
 
-    range_col, dataset_col, prompt_col = st.columns([2, 1, 1])
+    range_col, dataset_col, prompt_col, window_col = st.columns([2, 1, 1, 1])
 
     with range_col:
         selected_range = st.radio(
@@ -209,6 +208,18 @@ def render_technicals_risk_section(ticker, product_name):
             format_func=lambda value: f"M{value}",
             key=f"{ticker}_tech_promptness",
         )
+
+    with window_col:
+        risk_window = st.selectbox(
+            "Risk window",
+            risk_windows,
+            index=0,
+            format_func=lambda value: f"{value}D",
+            key=f"{ticker}_tech_risk_window",
+        )
+
+    vol_label = f"{risk_window}D rolling vol"
+    var_label = f"1D 95% VaR ({risk_window}D window)"
 
     latest_date = price_data["valuedate"].max()
     start_date = get_range_start(latest_date, selected_range)
@@ -262,16 +273,29 @@ def render_technicals_risk_section(ticker, product_name):
     else:
         rsi_series = price_series.iloc[0:0].copy()
 
-    volatility_series = select_series(
-        load_indicator_data(ticker=ticker, indicator="vol", dataset=dataset),
-        selected_mseries,
-        start_date,
-    )
-    var_series = select_series(
-        load_indicator_data(ticker=ticker, indicator="var", dataset=dataset),
-        selected_mseries,
-        start_date,
-    )
+    # Long windows (60D/90D) are skipped by var_vol.py until the live
+    # history is long enough, so a missing file means "not enough data yet".
+    risk_series = {}
+    for indicator in ("vol", "var"):
+        try:
+            risk_series[indicator] = select_series(
+                load_indicator_data(
+                    ticker=ticker,
+                    indicator=indicator,
+                    dataset=dataset,
+                    parameter=f"{indicator}{risk_window}",
+                ),
+                selected_mseries,
+                start_date,
+            )
+        except FileNotFoundError:
+            risk_series[indicator] = price_series.iloc[0:0].copy()
+            st.caption(
+                f"No {risk_window}D {indicator} for {ticker} {dataset} yet "
+                "(not enough history)."
+            )
+    volatility_series = risk_series["vol"]
+    var_series = risk_series["var"]
 
     # Latest calculated observation for each metric tile.
     last_price = last_valid(price_series)

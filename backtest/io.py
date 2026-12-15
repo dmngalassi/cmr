@@ -1,0 +1,136 @@
+"""Shared I/O for strategies and backtests: config, paths, price layers.
+
+Outputs live under data/sst/<source>/<ticker>/<strategy>/<param_set>/.
+See strategies/STRATEGIES.md for the layout and table schemas.
+"""
+
+from pathlib import Path
+
+import pandas as pd
+import yaml
+
+from utils.paths import get_config_root, get_data_root, get_tickers_root
+from utils.savers import save_formatted_parquet
+
+
+# source name -> price tree under data/tickers/<T>/
+PX_DIRS = {
+    "eia_historical": "px/eia_historical",
+    "live": "px",
+}
+
+DATE_FORMAT = "%d-%m-%Y"
+
+
+def load_strategies_config() -> dict:
+    """Read config/strategies.yaml."""
+    with (get_config_root() / "strategies.yaml").open(encoding="utf-8") as file:
+        return yaml.safe_load(file)
+
+
+def resolve_params(strategy: str, param_set: str) -> dict:
+    """Return the full parameter snapshot for one strategy/param_set.
+
+    Merges the global block, the chosen exit profile and the param_set, so
+    the snapshot alone is enough to reproduce a run.
+    """
+    config = load_strategies_config()
+    try:
+        set_params = config["strategies"][strategy]["param_sets"][param_set]
+    except KeyError as exc:
+        raise KeyError(
+            f"strategies.yaml has no param_set '{param_set}' "
+            f"for strategy '{strategy}'."
+        ) from exc
+
+    profile_name = set_params["exit_profile"]
+    if profile_name not in config["exit_profiles"]:
+        raise KeyError(f"Unknown exit_profile '{profile_name}'.")
+
+    return {
+        "strategy": strategy,
+        "param_set": param_set,
+        "global": config["global"],
+        "exit": {"profile": profile_name, **config["exit_profiles"][profile_name]},
+        "params": set_params,
+    }
+
+
+def sst_dir(source: str, ticker: str, strategy: str, param_set: str) -> Path:
+    """data/sst/<source>/<ticker>/<strategy>/<param_set>/"""
+    _check_source(source)
+    return get_data_root() / "sst" / source / ticker / strategy / param_set
+
+
+def report_dir(source: str, strategy: str, param_set: str) -> Path:
+    """data/sst/<source>/_reports/<strategy>/<param_set>/"""
+    _check_source(source)
+    return get_data_root() / "sst" / source / "_reports" / strategy / param_set
+
+
+def write_params_snapshot(params: dict, source: str, ticker: str) -> Path:
+    """Save params.yaml next to the outputs (the params of the latest run).
+
+    In-sample iteration is free: changed params simply overwrite the
+    snapshot. The only block: once OOS has been revealed for this
+    param_set (oos_revealed.yaml written by the report), its params are
+    frozen; a changed version needs a new param_set name.
+    """
+    folder = sst_dir(source, ticker, params["strategy"], params["param_set"])
+    path = folder / "params.yaml"
+
+    if path.exists():
+        with path.open(encoding="utf-8") as file:
+            existing = yaml.safe_load(file)
+        if existing == params:
+            return path
+        if (folder / "oos_revealed.yaml").exists():
+            raise ValueError(
+                f"OOS was already revealed for {params['strategy']}/"
+                f"{params['param_set']} ({ticker}): its params are frozen. "
+                "Copy it under a new param_set name in strategies.yaml."
+            )
+        print(f"{ticker} {params['param_set']}: params changed, snapshot updated (IS only so far).")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as file:
+        yaml.safe_dump(params, file, sort_keys=False)
+    return path
+
+
+def load_px(ticker: str, source: str, layer: str, dataset: str) -> pd.DataFrame:
+    """Load a standard-format price layer with parsed helper columns.
+
+    layer: "fixed", "radj", or an indicator path such as "var/var60".
+    Adds _date (Timestamp); matkey zero-padded str, mseries int, value float.
+    """
+    _check_source(source)
+    path = get_tickers_root() / ticker / PX_DIRS[source] / layer / f"{dataset}.parquet"
+    if not path.exists():
+        raise FileNotFoundError(f"Missing input: {path}")
+
+    data = pd.read_parquet(path, columns=["valuedate", "matkey", "mseries", "value"])
+    data["_date"] = pd.to_datetime(data["valuedate"], format=DATE_FORMAT)
+    data["matkey"] = data["matkey"].astype(str).str.zfill(6)
+    data["mseries"] = pd.to_numeric(data["mseries"], errors="raise").astype(int)
+    data["value"] = pd.to_numeric(data["value"], errors="coerce")
+    return data
+
+
+def sample_label(dates: pd.Series, is_end: str) -> pd.Series:
+    """'IS' for dates <= is_end, else 'OOS'."""
+    cutoff = pd.to_datetime(is_end, format=DATE_FORMAT)
+    return pd.Series(
+        ["IS" if date <= cutoff else "OOS" for date in dates],
+        index=dates.index,
+    )
+
+
+def save_table(df: pd.DataFrame, path: Path, columns: list[str]) -> Path:
+    """Atomic parquet write with a fixed column order (utils.savers)."""
+    return save_formatted_parquet(df[columns].reset_index(drop=True), path, columns)
+
+
+def _check_source(source: str):
+    if source not in PX_DIRS:
+        raise ValueError(f"Unknown source '{source}'. Choose from {list(PX_DIRS)}.")
