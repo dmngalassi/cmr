@@ -8,7 +8,7 @@ using the same calculators as the live pipeline, restricted to what M1-M4
 EIA data supports:
     tickers      : CL, RB, HO + cracks RB_CL, HO_CL   (no Brent at EIA)
     time spreads : ts12, ts14 (single M1-M4 series)  (ts26/JJ/DD need > M4)
-    roll adjust  : outright, ts12, ts14; calendars from the expiry rule
+    roll adjust  : outright, ts12 (not ts14: no M5); calendars from the expiry rule
                    (utils/expiry_rules.py), same 3-weekday roll convention
 Step 0 checks the rule against expiry.yaml and stops on any mismatch.
 """
@@ -35,7 +35,7 @@ ROOTS = list(EXPIRY_RULES)            # CL, RB, HO
 CRACKS = ["RB_CL", "HO_CL"]
 TICKERS = ROOTS + CRACKS
 TIME_SPREADS = ["ts12", "ts14"]
-DATASETS = ["outright", "ts12", "ts14"]
+DATASETS = ["outright", "ts12"]  # ts14 out: no M5 to roll into
 
 
 def _rule_expiries() -> dict:

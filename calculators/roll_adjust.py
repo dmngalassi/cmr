@@ -198,128 +198,145 @@ def run_roll_adjust(
                 print(f"{ticker} {data_type}: no rows to process.")
                 continue
 
+            first_date = trading_dates[0]
             latest_data_date = trading_dates[-1]
-            roll_events = {}
 
-            # Find the roll date for each maturity: three weekdays before LTD.
-            # If a paired observation is unavailable then, use the latest
-            # earlier date on which both outgoing and incoming prices exist.
-            for outgoing_matkey, last_trade_date in expiries.items():
+            def scheduled_roll(last_trade_date) -> pd.Timestamp:
+                """Three weekdays (Mon-Fri) before the last trade date."""
                 scheduled_date = pd.Timestamp(last_trade_date).normalize()
                 weekdays_counted = 0
-
                 while weekdays_counted < ROLL_BUSINESS_DAYS_BEFORE_LTD:
                     scheduled_date -= pd.Timedelta(days=1)
                     if scheduled_date.weekday() < 5:
                         weekdays_counted += 1
+                return scheduled_date
 
-                if scheduled_date > latest_data_date:
+            # 1. Effective roll date per contract: the date it leaves the
+            # strip. Normally three weekdays before LTD; if the outgoing and
+            # next contract are not both priced then, use the latest earlier
+            # date on which they are.
+            effective_roll = {}
+            for outgoing_matkey, last_trade_date in sorted(
+                expiries.items(), key=lambda item: item[1]
+            ):
+                scheduled_date = scheduled_roll(last_trade_date)
+
+                # Outside the data window: nothing to pair, keep the schedule.
+                if scheduled_date > latest_data_date or scheduled_date < first_date:
+                    effective_roll[outgoing_matkey] = scheduled_date
                     continue
 
-                candidate_dates = [
-                    valuedate
-                    for valuedate in trading_dates
-                    if valuedate <= scheduled_date
-                    and outgoing_matkey in daily_data[valuedate].index
-                ]
-
-                for roll_date in reversed(candidate_dates):
-                    day = daily_data[roll_date]
-
+                roll_date = None
+                for valuedate in reversed(trading_dates):
+                    if valuedate > scheduled_date:
+                        continue
+                    day = daily_data[valuedate]
+                    if outgoing_matkey not in day.index:
+                        continue
                     outgoing_row = day.loc[outgoing_matkey]
-                    later_maturities = day.loc[
+                    later = day.loc[
                         day["_maturity_date"] > outgoing_row["_maturity_date"]
-                    ].sort_values("_maturity_date")
-
-                    if later_maturities.empty:
+                    ]
+                    if later.empty:
                         continue
-
-                    incoming_row = later_maturities.iloc[0]
-                    incoming_matkey = incoming_row["_matkey"]
-                    outgoing_value = outgoing_row["_value"]
-                    incoming_value = incoming_row["_value"]
-
-                    if pd.isna(outgoing_value) or pd.isna(incoming_value):
+                    if pd.isna(outgoing_row["_value"]) or pd.isna(
+                        later.iloc[0]["_value"]
+                    ):
                         continue
-
-                    roll_events[outgoing_matkey] = {
-                        "scheduled_date": scheduled_date,
-                        "roll_date": roll_date,
-                        "incoming_matkey": incoming_matkey,
-                        "gap": float(incoming_value - outgoing_value),
-                    }
-
-                    if roll_date < scheduled_date:
-                        print(
-                            f"{ticker} {data_type} {outgoing_matkey}: "
-                            f"no paired prices on scheduled roll date "
-                            f"{scheduled_date:%d-%m-%Y}; using prior date "
-                            f"{roll_date:%d-%m-%Y}."
-                        )
+                    roll_date = valuedate
                     break
 
-                if outgoing_matkey not in roll_events:
+                if roll_date is None:
                     print(
                         f"{ticker} {data_type} {outgoing_matkey}: "
                         "no earlier date found with both prices; "
-                        "roll event skipped."
+                        "using the scheduled roll date without pairing."
+                    )
+                    roll_date = scheduled_date
+                elif roll_date < scheduled_date:
+                    print(
+                        f"{ticker} {data_type} {outgoing_matkey}: "
+                        f"no paired prices on scheduled roll date "
+                        f"{scheduled_date:%d-%m-%Y}; using prior date "
+                        f"{roll_date:%d-%m-%Y}."
                     )
 
-            first_date = trading_dates[0]
-            first_day = daily_data[first_date]
-            result_records = []
-            applied_rolls = 0
+                effective_roll[outgoing_matkey] = roll_date
 
-            # Build each continuous curve depth separately, through M12.
-            for output_mseries in range(1, MAX_MSERIES + 1):
-                starting_rows = first_day.loc[
-                    first_day["_mseries"] == output_mseries
-                ]
+            def strip(valuedate: pd.Timestamp, include_rolling: bool = False):
+                """Contracts still in the strip on valuedate, nearest first.
 
-                if starting_rows.empty:
-                    continue
+                include_rolling=True keeps contracts rolling ON valuedate,
+                i.e. the strip as it was just before the roll.
+                """
+                day = daily_data[valuedate]
+                roll_dates = day["_matkey"].map(effective_roll)
+                keep = roll_dates >= valuedate if include_rolling else roll_dates > valuedate
+                return day.loc[keep].sort_values("_maturity_date")
 
-                current_matkey = starting_rows.iloc[0]["_matkey"]
-                series_records = []
-
-                for valuedate in trading_dates:
-                    day = daily_data[valuedate]
-                    event = roll_events.get(current_matkey)
-
-                    # Switch to the incoming maturity on the roll date, and
-                    # apply its price gap to all earlier observations.
-                    if event and valuedate == event["roll_date"]:
-                        for record in series_records:
-                            record["value"] = round(
-                                record["value"] + event["gap"],
-                                3,
-                            )
-
-                        current_matkey = event["incoming_matkey"]
-                        applied_rolls += 1
-
-                    if current_matkey not in day.index:
+            # 2. Unadjusted continuous series: Mk on each date is the k-th
+            # contract of that date's strip, so all depths shift together
+            # when the front contract rolls.
+            series = {k: [] for k in range(1, MAX_MSERIES + 1)}
+            for valuedate in trading_dates:
+                current = strip(valuedate)
+                for k in range(1, min(MAX_MSERIES, len(current)) + 1):
+                    row = current.iloc[k - 1]
+                    if pd.isna(row["_value"]):
                         continue
-
-                    active_row = day.loc[current_matkey]
-                    active_value = active_row["_value"]
-
-                    if pd.isna(active_value):
-                        continue
-
-                    series_records.append(
+                    series[k].append(
                         {
+                            "_date": valuedate,
                             "valuedate": valuedate.strftime("%d-%m-%Y"),
                             "asof": asof,
-                            "type": active_row["type"],
-                            "matkey": current_matkey,
-                            "mseries": output_mseries,
-                            "value": round(float(active_value), 3),
-                            "uom": active_row["uom"],
+                            "type": row["type"],
+                            "matkey": row["_matkey"],
+                            "mseries": k,
+                            "value": float(row["_value"]),
+                            "uom": row["uom"],
                         }
                     )
 
-                result_records.extend(series_records)
+            # 3. Back-adjust: on each roll date, depth k moves from the k-th
+            # contract of the old strip to the k-th of the new strip. Their
+            # price difference that day is added to all earlier values of Mk.
+            roll_dates_in_data = sorted(
+                {
+                    roll_date
+                    for roll_date in effective_roll.values()
+                    if first_date < roll_date <= latest_data_date
+                    and roll_date in daily_data
+                }
+            )
+            applied_rolls = 0
+
+            for roll_date in roll_dates_in_data:
+                old_strip = strip(roll_date, include_rolling=True)
+                new_strip = strip(roll_date)
+                applied_rolls += 1
+
+                for k in range(1, MAX_MSERIES + 1):
+                    if k > len(old_strip) or k > len(new_strip):
+                        continue
+                    old_row = old_strip.iloc[k - 1]
+                    new_row = new_strip.iloc[k - 1]
+                    if pd.isna(old_row["_value"]) or pd.isna(new_row["_value"]):
+                        print(
+                            f"{ticker} {data_type} M{k}: missing price on roll "
+                            f"date {roll_date:%d-%m-%Y}; no gap applied."
+                        )
+                        continue
+                    gap = float(new_row["_value"] - old_row["_value"])
+                    for record in series[k]:
+                        if record["_date"] < roll_date:
+                            record["value"] += gap
+
+            result_records = []
+            for k in range(1, MAX_MSERIES + 1):
+                for record in series[k]:
+                    record.pop("_date")
+                    record["value"] = round(record["value"], 3)
+                    result_records.append(record)
 
             adjusted = pd.DataFrame(
                 result_records,
