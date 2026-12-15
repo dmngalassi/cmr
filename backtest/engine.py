@@ -7,7 +7,8 @@ Per day, for an open position:
     exits checked at settle t, in order: SL -> TP -> MAXHOLD -> ROLL -> FLIP
     (SL/TP on the cumulative radj change since entry, in multiples of the
     entry VaR; ROLL = held matkey changes; FLIP uses the signal of t-1).
-Sizing: lots = floor(budget / (VaR_{t-1} * contract_size)), fixed at entry.
+Sizing: lots = min(floor(budget / (VaR_eff * contract_size)), max_lots), fixed
+at entry, with VaR_eff = max(VaR60_{t-1}, var_floor). TP/SL use VaR_eff too.
 Costs: cost_per_side * legs * contract_size * lots, on entry and on exit.
 No entry on the same day as an exit; re-entry from the next settle.
 """
@@ -18,6 +19,8 @@ import pandas as pd
 
 from backtest.io import (
     DATE_FORMAT,
+    max_lots,
+    var_floor,
     load_px,
     resolve_params,
     sample_label,
@@ -55,7 +58,9 @@ TRADE_COLUMNS = [
     "side",
     "lots",
     "entry_signal_value",
-    "entry_var",
+    "entry_var",     # VaR_eff used for size and TP/SL
+    "var_floored",   # VaR60 was below the floor
+    "lots_capped",   # size hit max_lots
     "days_held",
     "exit_reason",   # SL / TP / MAXHOLD / ROLL / FLIP / END (still open at data end)
     "is_reentry",
@@ -77,13 +82,20 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
     ex = params["exit"]
     ticker = params["_ticker"]
     size = float(g["contract_size"][ticker])      # bbl (USD/bbl) or gal (USD/gal)
-    budget = float(g["budget_var_usd"])
+    budget_cfg = g["budget_var_usd"]
+    budget = float(
+        budget_cfg[params["params"]["dataset"]]
+        if isinstance(budget_cfg, dict)
+        else budget_cfg
+    )
     cost_per_lot = (
         float(g["cost_per_side"][ticker])
         * int(g["legs_per_dataset"][params["params"]["dataset"]])
         * size
     )
     sl, tp = ex["sl_var"], ex["tp_var"]
+    floor_var = var_floor(params, ticker)
+    lot_cap = max_lots(params, ticker)
     max_hold = ex["max_hold"]                    # None = no max hold (exit by TP/SL/roll)
     exit_on_flip = bool(ex["exit_on_flip"])
 
@@ -134,8 +146,14 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
         elif last_exit_day != i:
             side = int(prev["signal"])
             var = prev["var"]
+            floored = floor_var is not None and pd.notna(var) and var < floor_var
+            if floored:
+                var = floor_var
             if side != 0 and pd.notna(var) and var > 0:
                 lots = math.floor(budget / (var * size))
+                capped = lot_cap is not None and lots > lot_cap
+                if capped:
+                    lots = lot_cap
                 if lots >= 1:
                     entry_cost = cost_per_lot * lots
                     cost += entry_cost
@@ -143,6 +161,8 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
                         "side": side,
                         "lots": lots,
                         "var": float(var),
+                        "floored": bool(floored),
+                        "capped": bool(capped),
                         "matkey": row["matkey"],
                         "entry_date": row["_date"],
                         "signal_value": prev["signal_value"],
@@ -179,6 +199,8 @@ def _close(pos: dict, exit_date, reason: str) -> dict:
         "lots": pos["lots"],
         "entry_signal_value": pos["signal_value"],
         "entry_var": pos["var"],
+        "var_floored": pos["floored"],
+        "lots_capped": pos["capped"],
         "days_held": pos["days"],
         "exit_reason": reason,
         "is_reentry": bool(pos["is_reentry"]),

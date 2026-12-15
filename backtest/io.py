@@ -56,6 +56,20 @@ def resolve_params(strategy: str, param_set: str) -> dict:
     }
 
 
+def var_floor(params: dict, ticker: str) -> float | None:
+    """Minimum VaR for this ticker/dataset (global.var_floor), or None."""
+    dataset = params["params"]["dataset"]
+    floors = (params["global"].get("var_floor") or {}).get(dataset) or {}
+    value = floors.get(ticker)
+    return None if value is None else float(value)
+
+
+def max_lots(params: dict, ticker: str) -> int | None:
+    """Liquidity cap on lots per trade (global.max_lots), or None."""
+    value = (params["global"].get("max_lots") or {}).get(ticker)
+    return None if value is None else int(value)
+
+
 def sst_dir(source: str, ticker: str, strategy: str, param_set: str) -> Path:
     """data/sst/<source>/<ticker>/<strategy>/<param_set>/"""
     _check_source(source)

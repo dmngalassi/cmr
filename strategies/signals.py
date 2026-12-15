@@ -9,6 +9,7 @@ import pandas as pd
 
 from backtest.io import (
     DATE_FORMAT,
+    var_floor,
     load_px,
     resolve_params,
     save_table,
@@ -40,12 +41,15 @@ def signal_r2v(
     window: int | None = None,
     lookback_years: int | None = None,
     min_years: int | None = None,
+    min_var: float | None = None,
 ) -> pd.DataFrame:
     """Roll-to-VaR carry on curve point x (trade Mx+1).
 
     r2v_x(t) = (fixed price of the contract just before the held one
                 - fixed price of the held one) / VaR(Mx+1)(t)
     The held contract is radj mseries x+1's matkey on t (real contract).
+    min_var: VaR floor (e.g. 5 ticks on ts12); VaR_eff = max(VaR60, min_var)
+    is used in the denominator so tick-quantised VaR can't inflate r2v.
 
     threshold_mode "fixed":
         +1 if r2v > threshold, -1 if r2v < -threshold, else 0.
@@ -77,6 +81,8 @@ def signal_r2v(
     risk = var.loc[var["mseries"] == traded, ["_date", "value"]].rename(
         columns={"value": "var"}
     )
+    if min_var is not None:
+        risk["var"] = risk["var"].clip(lower=min_var)
 
     out = (
         held.merge(
@@ -173,6 +179,7 @@ def _build_r2v(ticker: str, source: str, params: dict) -> pd.DataFrame:
             window=p.get("window"),
             lookback_years=p.get("lookback_years"),
             min_years=p.get("min_years"),
+            min_var=var_floor(params, ticker),
         )
         for x in p["x"]
     ]

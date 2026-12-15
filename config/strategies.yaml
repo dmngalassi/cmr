@@ -4,7 +4,9 @@
 # it is frozen: changes go into a new param_set name (the runner refuses).
 
 global:
-  budget_var_usd: 100000        # 1-day VaR budget per trade
+  # 1-day VaR budget per trade, per dataset. ts12 sized from liquidity:
+  # ~cap x typical spread VaR (250 lots x 0.10 x 1,000 bbl ~ $25k).
+  budget_var_usd: {outright: 100000, ts12: 25000}
   # Contract size in the price's uom (config/futures.yaml): CL USD/bbl x 1,000 bbl;
   # RB/HO USD/gal x 42,000 gal; cracks are built in USD/bbl (legs x42) -> 1,000 bbl.
   contract_size: {CL: 1000, RB: 42000, HO: 42000, RB_CL: 1000, HO_CL: 1000}
@@ -16,6 +18,13 @@ global:
   # cracks = both legs in USD/bbl: 0.01 + 0.0001 x 42 = 0.0142 ($14.20).
   cost_per_side: {CL: 0.01, RB: 0.0001, HO: 0.0001, RB_CL: 0.0142, HO_CL: 0.0142}
   legs_per_dataset: {outright: 1, ts12: 2}   # calendar spread = 2x the outright cost
+  # VaR floor = 5 ticks of the traded instrument (measurement argument: VaR60 is
+  # ~the 3rd-worst of 60 whole-tick moves; below ~5 ticks 1 day changes it by >20%).
+  # VaR_eff = max(VaR60, floor) in the r2v denominator, sizing and TP/SL.
+  var_floor:
+    ts12: {CL: 0.05, RB: 0.0005, HO: 0.0005, RB_CL: 0.05, HO_CL: 0.05}
+  # Liquidity cap on lots per trade (desk estimate, all datasets).
+  max_lots: {CL: 1000, RB: 500, HO: 500, RB_CL: 250, HO_CL: 250}
 
 # Positions are always closed on the roll (radj matkey change); re-entry
 # from the next settle if the signal is still on.
@@ -57,6 +66,14 @@ strategies:
         pct: 0.8
         window: 252
         exit_profile: swing
+      trend_p80:                      # added 15-12-2026 before OOS reveal; same entry as swing_p80
+        tickers: [CL, HO]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: trend           # 3 VaR SL, no TP, exit when signal != side (incl. back to 0), else until roll
       fast10_p80_bo:
         tickers: [RB, RB_CL]
         dataset: outright
@@ -78,4 +95,55 @@ strategies:
         # No signal while holding these delivery months (Mx+1 matkey month):
         # RBOB grade switch inside M1-M2: Mar/Apr (winter->summer), Sep/Oct (summer->winter).
         blackout_months: {RB: [4, 10], RB_CL: [4, 10]}
+        exit_profile: swing
+      # --- ts12: r2v = fly (M1-2*M2+M3) / VaR_eff(M2-M3); trade ts12 M2 (M2-M3)
+      fast10_ts12:
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: fixed
+        threshold: 1.0
+        exit_profile: fast
+      swing_ts12:
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: fixed
+        threshold: 1.0
+        exit_profile: swing
+      fast10_p80_ts12:
+        tickers: [CL, HO, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: fast
+      swing_p80_ts12:
+        tickers: [CL, HO, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: swing
+      fast10_p80_bo_ts12:
+        tickers: [RB, RB_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # RVP kink in either leg pair of the fly: held near leg Mar/Apr/Sep/Oct
+        blackout_months: {RB: [3, 4, 9, 10], RB_CL: [3, 4, 9, 10]}
+        exit_profile: fast
+      swing_p80_bo_ts12:
+        tickers: [RB, RB_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # RVP kink in either leg pair of the fly: held near leg Mar/Apr/Sep/Oct
+        blackout_months: {RB: [3, 4, 9, 10], RB_CL: [3, 4, 9, 10]}
         exit_profile: swing

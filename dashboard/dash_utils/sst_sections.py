@@ -228,6 +228,33 @@ def _chart_pnl_by_season(pnl: pd.DataFrame):
     st.plotly_chart(fig, use_container_width=True)
 
 
+SIDE_LABELS = {1: "Long", -1: "Short"}
+SIDE_COLORS = {"Long": "#1f77b4", "Short": "#ff7f0e"}
+
+
+def _chart_pnl_by_year_side(pnl: pd.DataFrame):
+    """Net PnL (in-market days) by year, long vs short bars side by side."""
+    held = pnl[pnl["lots"] != 0].copy()
+    if held.empty:
+        st.info("No days in the market for this selection.")
+        return
+    held["side"] = np.sign(held["lots"]).astype(int).map(SIDE_LABELS)
+    held["year"] = held["valuedate"].dt.year.astype(str)
+    grouped = held.pivot_table(index="year", columns="side", values="net_pnl",
+                               aggfunc="sum", fill_value=0)
+    fig = go.Figure()
+    for side in ("Long", "Short"):
+        if side in grouped.columns:
+            fig.add_trace(go.Bar(
+                x=grouped.index, y=grouped[side], name=side,
+                marker_color=SIDE_COLORS[side],
+                hovertemplate=f"{side} %{{x}}: $%{{y:,.0f}}<extra></extra>",
+            ))
+    fig.update_layout(barmode="group", height=320, yaxis_tickformat=",.0f",
+                      margin=dict(t=20), legend=dict(orientation="h", y=1.1))
+    st.plotly_chart(fig, use_container_width=True)
+
+
 # ---------------------------------------------------------------------------
 # Section
 # ---------------------------------------------------------------------------
@@ -378,6 +405,24 @@ def render_sst_results_section():
             "By delivery month of the contract held (matkey), not trade date. "
             "Winter Dec–Feb, Spring Mar–May, Summer Jun–Aug, Autumn Sep–Nov."
         )
+
+    # --- Long vs short
+    s1, s2 = st.columns(2)
+    with s1:
+        st.subheader("By side")
+        if len(trades):
+            by_side = trades.assign(side=trades["side"].map(SIDE_LABELS)).groupby("side").agg(
+                trades=("trade_id", "count"),
+                net_pnl=("net_pnl", "sum"),
+                avg_pnl=("net_pnl", "mean"),
+                hit_rate=("net_pnl", lambda s: (s > 0).mean()),
+                avg_days=("days_held", "mean"),
+            ).round(2)
+            st.dataframe(by_side, use_container_width=True)
+    with s2:
+        st.subheader("Net PnL by year and side")
+        _chart_pnl_by_year_side(pnl)
+        st.caption("Side from the sign of lots held on each day.")
 
     # --- Trades table
     st.subheader("Trades")
