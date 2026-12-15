@@ -31,5 +31,29 @@ strategies:
         tickers: [CL]
         dataset: outright
         x: [1]                  # r2v_x = (Mx - Mx+1) / VaR(Mx+1); trade Mx+1
+        threshold_mode: fixed
         threshold: 1.0
         exit_profile: fast
+      fast10_p80:
+        tickers: [CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct   # long >= trailing p80 and > 0; short <= p20 and < 0
+        pct: 0.8
+        window: 252                   # trailing observations (~1y), incl. t
+        exit_profile: fast
+      swing:
+        tickers: [CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: fixed
+        threshold: 1.0
+        exit_profile: swing           # 3 VaR TP/SL, max hold 21d (capped by roll)
+      swing_p80:
+        tickers: [CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: swing

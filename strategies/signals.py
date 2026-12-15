@@ -34,14 +34,24 @@ def signal_r2v(
     radj: pd.DataFrame,
     var: pd.DataFrame,
     x: int,
-    threshold: float,
+    threshold_mode: str = "fixed",
+    threshold: float | None = None,
+    pct: float | None = None,
+    window: int | None = None,
 ) -> pd.DataFrame:
     """Roll-to-VaR carry on curve point x (trade Mx+1).
 
     r2v_x(t) = (fixed price of the contract just before the held one
                 - fixed price of the held one) / VaR(Mx+1)(t)
     The held contract is radj mseries x+1's matkey on t (real contract).
-    signal = +1 if r2v > threshold, -1 if r2v < -threshold, else 0.
+
+    threshold_mode "fixed":
+        +1 if r2v > threshold, -1 if r2v < -threshold, else 0.
+    threshold_mode "rolling_pct" (regime-adaptive, no look-ahead):
+        hi/lo = pct / (1 - pct) quantiles of r2v over the trailing `window`
+        observations up to and including t.
+        +1 if r2v >= hi and r2v > 0 (top carry of the last year, backwardated)
+        -1 if r2v <= lo and r2v < 0 (bottom carry, in contango)
 
     Returns one row per date: _date, mseries, matkey, signal_value, signal.
     """
@@ -75,9 +85,19 @@ def signal_r2v(
     out["signal_value"] = (out["near_value"] - out["far_value"]) / out["var"]
     out.loc[out["var"] <= 0, "signal_value"] = float("nan")
 
+    r2v = out["signal_value"]
     out["signal"] = 0
-    out.loc[out["signal_value"] > threshold, "signal"] = 1
-    out.loc[out["signal_value"] < -threshold, "signal"] = -1
+    if threshold_mode == "fixed":
+        out.loc[r2v > threshold, "signal"] = 1
+        out.loc[r2v < -threshold, "signal"] = -1
+    elif threshold_mode == "rolling_pct":
+        rolling = r2v.rolling(window=window, min_periods=window)
+        hi = rolling.quantile(pct)
+        lo = rolling.quantile(1 - pct)
+        out.loc[(r2v >= hi) & (r2v > 0), "signal"] = 1
+        out.loc[(r2v <= lo) & (r2v < 0), "signal"] = -1
+    else:
+        raise ValueError(f"Unknown threshold_mode '{threshold_mode}'.")
     out["signal_value"] = out["signal_value"].round(4)
     return out[["_date", "mseries", "matkey", "signal_value", "signal"]]
 
@@ -90,7 +110,16 @@ def _build_r2v(ticker: str, source: str, params: dict) -> pd.DataFrame:
     var = load_px(ticker, source, f"var/{params['global']['var_parameter']}", dataset)
 
     frames = [
-        signal_r2v(fixed, radj, var, x=int(x), threshold=float(p["threshold"]))
+        signal_r2v(
+            fixed,
+            radj,
+            var,
+            x=int(x),
+            threshold_mode=p.get("threshold_mode", "fixed"),
+            threshold=p.get("threshold"),
+            pct=p.get("pct"),
+            window=p.get("window"),
+        )
         for x in p["x"]
     ]
     return pd.concat(frames, ignore_index=True)

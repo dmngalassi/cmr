@@ -115,7 +115,11 @@ Template per strategy: thesis · instrument · signal · layers · params · exi
 - **Instrument:** long/short **Mx+1 outright**. Start: x = 1 (trade M2), CL only. Later x = 1..3 (EIA history has M1–M4 only) and RB, HO, RB_CL, HO_CL. x is reported, never tuned.
 - **Signal:** r2v_x = (Mx − Mx+1)_fixed / VaR60(Mx+1). +1 if r2v > 1, −1 if r2v < −1, else 0.
 - **Layers:** roll from **fixed** outright (joined on `matkey`); VaR from `var/var60` (radj); PnL radj `mseries = x+1`.
-- **Param sets:** `fast10` (threshold 1.0, profile `fast`): short-term carry, captures ~1/3 of the monthly roll-up. Next: `swing21` (profile `swing`) to compare horizons.
+- **Param sets:**
+  - `fast10` (fixed ±1.0, profile `fast`): only 9 IS trades. ±1 sits outside the IS 5–95% range of r2v (−0.70 … +0.35). Kept for the record.
+  - `fast10_p80` (`threshold_mode: rolling_pct`, pct 0.8, window 252, profile `fast`): long if r2v ≥ trailing-1y p80 **and** > 0; short if ≤ p20 **and** < 0. Regime-adaptive, no look-ahead, 1y warm-up.
+  - Next: `swing21` (profile `swing`) to compare horizons.
+- **IS finding (CL 2015–2021):** median r2v −0.10; contango dominates (2015, 2016, 2020), backwardation in 2018 and 2021, so carry rules are short-biased on this sample. Check PnL isn't just 2015/2020 (a directional bet wearing a carry label).
 - **Risks:** curve can flip fast (2020 contango, 2022 squeeze); threshold ±1 to be checked against the r2v distribution.
 - **Extension (later):** curve-carry ranking: each day hold the x with the highest |r2v|.
 - **Status:** spec agreed.

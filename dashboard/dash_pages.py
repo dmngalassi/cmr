@@ -38,4 +38,11 @@ def get_pages():
                 icon=":material/flag:",
             ),
         ],
+        "SST": [
+            st.Page(
+                "pages/sst/sst_results.py",
+                title="Strategy results",
+                icon=":material/query_stats:",
+            ),
+        ],
     }
