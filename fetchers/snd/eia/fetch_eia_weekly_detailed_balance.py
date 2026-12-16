@@ -9,10 +9,13 @@ configured series from the psw02 workbook, and saves:
   then one column per week, oldest to newest) plus a raw_checks tab with the
   latest week's reconciliation.
 
-Window: the first run keeps the latest 260 weeks. Later runs keep every week
-already stored and add the new ones (261, 262, ...). Weeks that are still in
-the EIA workbook are refreshed with the workbook values, so EIA revisions are
-picked up.
+Window:
+- local Parquet keeps every week from the last week before HISTORY_START
+  (2010-01-01) onward, so strategies have a 5y seasonal base for the 2015 IS
+  start. Weeks still in the EIA workbook are refreshed with the workbook
+  values (EIA revisions are picked up); stored weeks no longer in the
+  workbook are kept.
+- Google Sheets raw_<flow> tabs show only the latest SHEET_WEEKS (260) weeks.
 """
 from __future__ import annotations
 
@@ -33,7 +36,8 @@ from fetchers.snd.eia.fetch_eia_weekly_balance import (
 from utils.google_sheets import get_sheet_id, get_sheets_service
 from utils.savers import save_formatted_parquet
 
-INITIAL_WEEKS = 260
+HISTORY_START = pd.Timestamp("2010-01-01")  # local parquet: from the week before this date
+SHEET_WEEKS = 260  # Google Sheets raw tabs: latest N weeks only
 CHECK_TOLERANCE = 1.0  # EIA rounds every series to the unit, so +/-1 is noise
 WEEKLY_SHEETS = {f"Data {n}" for n in range(1, 12)}  # Data 12-21 are 4-week averages
 FLOWS = ["production", "runs", "stocks", "imports", "exports", "product_supplied"]
@@ -185,17 +189,26 @@ def _build_long_frame(nodes: list[dict], wide: pd.DataFrame, release_date) -> pd
     return long_frame[DATA_COLUMNS]
 
 
+def _history_cutoff(weeks: pd.Series) -> pd.Timestamp:
+    """Last week strictly before HISTORY_START (the 'week preceding' 01-01-2010)."""
+    before = weeks[weeks < HISTORY_START]
+    return before.max() if not before.empty else weeks.min()
+
+
 def _merge_with_stored(new: pd.DataFrame, path: Path) -> pd.DataFrame:
-    """First run: latest INITIAL_WEEKS. Later: stored weeks + new weeks, workbook wins on overlap."""
+    """Workbook weeks from the history cutoff + stored weeks not in the workbook; workbook wins."""
+    cutoff = _history_cutoff(new["valuedate"])
+    fresh = new[new["valuedate"] >= cutoff]
     if path.exists():
         stored = pd.read_parquet(path)
-        start = stored["valuedate"].min()
-        fresh = new[new["valuedate"] >= start]
-        kept = stored[~stored["valuedate"].isin(fresh["valuedate"].unique())]
+        stored["valuedate"] = pd.to_datetime(stored["valuedate"])
+        kept = stored[
+            (stored["valuedate"] >= cutoff)
+            & ~stored["valuedate"].isin(fresh["valuedate"].unique())
+        ]
         merged = pd.concat([kept, fresh], ignore_index=True)
     else:
-        weeks = sorted(new["valuedate"].unique())[-INITIAL_WEEKS:]
-        merged = new[new["valuedate"].isin(weeks)]
+        merged = fresh
 
     merged = merged.sort_values(["valuedate", "name"], kind="stable").reset_index(drop=True)
     return merged[DATA_COLUMNS]
@@ -411,8 +424,10 @@ def run_eia_weekly_detailed_balance(workbook_path: str | Path | None = None) -> 
               f"vs children {record.sum_children:,.0f} (diff {record.diff:,.0f})")
 
     node_order = [node["name"] for node in nodes]
+    sheet_weeks = sorted(all_data["valuedate"].unique())[-SHEET_WEEKS:]
+    sheet_data = all_data[all_data["valuedate"].isin(sheet_weeks)]
     tab_values = {
-        f"raw_{flow}": _flow_sheet_values(all_data[all_data["flow"] == flow], node_order)
+        f"raw_{flow}": _flow_sheet_values(sheet_data[sheet_data["flow"] == flow], node_order)
         for flow in FLOWS
     }
     tab_values["raw_checks"] = _checks_sheet_values(checks)
@@ -423,6 +438,8 @@ def run_eia_weekly_detailed_balance(workbook_path: str | Path | None = None) -> 
         "first_week": all_data["valuedate"].min().strftime("%d-%m-%Y"),
         "last_week": all_data["valuedate"].max().strftime("%d-%m-%Y"),
         "weeks": int(all_data["valuedate"].nunique()),
+        "sheet_first_week": pd.Timestamp(sheet_weeks[0]).strftime("%d-%m-%Y"),
+        "sheet_weeks": len(sheet_weeks),
         "series": len(nodes),
         "release_date": None if pd.isna(release_date) else release_date.strftime("%d-%m-%Y"),
         "latest_checks_broken": int(len(broken)),
