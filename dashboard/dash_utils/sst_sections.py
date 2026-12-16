@@ -123,7 +123,7 @@ def _chart_trades(
     price: pd.DataFrame,
     trades: pd.DataFrame,
     signals: pd.DataFrame,
-    threshold,
+    levels: list,
     title: str,
     unit: str,
 ):
@@ -190,15 +190,25 @@ def _chart_trades(
             ),
             row=2, col=1,
         )
-        if threshold is not None:
-            for level in (threshold, -threshold):
-                fig.add_hline(y=level, line_dash="dash", line_color="#999", row=2, col=1)
+        for level in levels:
+            fig.add_hline(y=level, line_dash="dash", line_color="#999", row=2, col=1)
         fig.update_yaxes(title_text="signal", row=2, col=1)
 
     fig.update_yaxes(title_text=unit, row=1, col=1)
     fig.update_layout(title=title, height=620, hovermode="closest",
                       legend=dict(orientation="h", y=-0.12))
     st.plotly_chart(fig, use_container_width=True)
+
+
+def _signal_levels(p: dict) -> list:
+    """Reference lines for the signal panel, from the param_set."""
+    if p.get("threshold") is not None:                    # r2v fixed, mom roc_z
+        return [p["threshold"], -p["threshold"]]
+    if p.get("lower") is not None and p.get("upper") is not None:   # mr rsi_band
+        return [p["lower"], p["upper"]]
+    if p.get("signal") in ("sma_cross", "px_sma", "tsmom", "macd_cross"):
+        return [0]                                        # sign of the value
+    return []
 
 
 SEASONS = {12: "Winter", 1: "Winter", 2: "Winter", 3: "Spring", 4: "Spring", 5: "Spring",
@@ -287,6 +297,8 @@ def render_sst_results_section():
     datasets = sorted(p.stem for p in (run_dir / "pnl").glob("*.parquet"))
     with c5:
         dataset = st.selectbox("Dataset", datasets, key="sst_dataset")
+    if not dataset and datasets:   # stale empty state after visiting a run with no files
+        dataset = datasets[0]
     if not dataset:
         st.info("No PnL file for this run yet.")
         return
@@ -361,9 +373,9 @@ def render_sst_results_section():
     else:
         price = price[(price["mseries"] == mseries)
                       & price["valuedate"].between(pnl["valuedate"].min(), pnl["valuedate"].max())]
-        threshold = params.get("params", {}).get("threshold")
+        levels = _signal_levels(params.get("params", {}))
         unit = price["uom"].iloc[0] if "uom" in price.columns and len(price) else ""
-        _chart_trades(price, trades, signals, threshold,
+        _chart_trades(price, trades, signals, levels,
                       f"{ticker} {dataset} M{mseries} radj — entries ▲▼, exits ✕", unit)
 
     # --- Breakdown: tables on top, charts below

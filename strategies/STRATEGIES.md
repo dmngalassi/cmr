@@ -1,6 +1,6 @@
 # CMR trading strategies
 
-Status: **DRAFT v0.4 (15-12-2026)**: r2v coded and backtested on all 5 tickers (outright + ts12); IS reviewed, OOS reveal pending (see 2.1).
+Status: **DRAFT v0.5 (16-12-2026)**: r2v OOS revealed (see 2.1); tf / mom / mr reviewed and sma_20_50, macd_hist revealed (2.3).
 Rules that apply everywhere: `.claude/rules/trading.md` (radj for changes, fixed for levels, join on `matkey`).
 
 ---
@@ -32,6 +32,7 @@ data/sst/<source>/_reports/<strategy>/<param_set>/report.parquet
 - `source` = `eia_historical` | `live` (never mixed; same param_set can be run on both and compared).
 - `param_set` = named block in `config/strategies.yaml` (`base`, `sl25`, `all5`...). Readable names, no hashes. Iterate freely on a set while only IS has been looked at (`params.yaml` = params of the latest run). Once OOS is revealed (`oos_revealed.yaml` stamp written by the report), the set is frozen: changes need a new name or `_v2`, the runner refuses otherwise.
 - `dataset` in the filename as in px (`outright`, `ts12`); `mseries` is a column inside.
+- **Naming:** `strategy` = family (`r2v`, `tf`, `mom`, `mr`); `param_set` = `{signal}[_{threshold}][_{exit}]`, exit suffix only when it differs from the family default (e.g. `tf/sma_20_50`, later `tf/sma_20_50_swing`). r2v sets keep their historical names (`swing_p80`...): r2v has one signal, so its variants are exit + threshold, and the frozen sets can't be renamed.
 - Example: seasonality on CL outright + ts12, one param set → 8 files (params.yaml + 3 × 2 parquet + 1 report). All 5 tickers → 5 × 7 + 1 = 36.
 
 ### 1.1 Signal table
@@ -74,6 +75,8 @@ Exit profiles (fixed before testing; tune a profile for all its strategies, neve
 
 Why 3 VaR on swing: stops scale with √horizon. 1.5 × √(21/5) ≈ 3. 3 VaR ≈ 5σ daily ≈ 1σ monthly move; noise alone touches it ~28% of the time in 21d (vs ~45% for 1.5 VaR in 10d).
 
+
+- **Roll mode** (param_set `roll_mode`, default `exit`): `exit` closes the trade on the roll (r2v sets, unchanged). `same_day` rolls the position into the new contract at the same settle (calendar roll): same trade and lots, TP/SL/max-hold counters carry on, cost = exit + entry; counted in the trades column `rolls`. Used by tf/mom/mr.
 
 ### 1.5 Re-entry
 - One open position per (strategy, ticker, dataset, mseries) at a time.
@@ -203,12 +206,75 @@ Template per strategy: thesis · instrument · signal · layers · params · exi
 - **Risks:** 5-year sample → coarse percentiles; regime breaks (2020, 2022).
 - **Status:** spec agreed; open: ≥4/5 vs 5/5 (test both).
 
-### 2.3 Technicals (`sma_x`, `rsi`): baseline
-- **Thesis:** trend persistence (SMA cross) and short-term exhaustion (RSI). Mainly a **baseline to beat**, per trading.md technicals are timing tools.
-- **Signals:** SMA cross 20/50 (long when SMA20 > SMA50, short otherwise); RSI14 < 30 long, > 70 short.
-- **Layers:** radj (`sma/sma20`, `sma/sma50`, `rsi/rsi14`).
-- **Exit profile:** SMA cross → `trend`; RSI → `fast`.
-- **Status:** spec agreed.
+### 2.3 Indicator strategies: `tf` (trend), `mom` (momentum), `mr` (mean reversion)
+Added 16-12-2026. All on **radj M1**, textbook parameters fixed a priori (not tuned), `roll_mode: same_day`. Tickers/datasets chosen from economics, not results (26 combos).
+
+| strategy | param_set | rule (signal at t, entry t+1) | tickers × dataset | exit |
+|---|---|---|---|---|
+| `tf` | `sma_20_50` | long SMA20 > SMA50, short below (always in) | CL, HO, RB, HO_CL, RB_CL × outright | trend |
+| `tf` | `px_sma50` | long radj > SMA50, short below | same | trend |
+| `tf` | `tsmom_60` | sign of the 60-day radj change | same | trend |
+| `mom` | `roc20_z` | z = Δ20 radj / (VaR60·√20); long z > 1, short z < −1, else flat | CL, HO, RB × outright | fast |
+| `mom` | `macd_hist` | event: MACD(12,26,9) histogram crosses 0 (up → long, down → short) | CL, HO, RB × outright | fast |
+| `mr` | `rsi_30_70` | long RSI14 < 30, short RSI14 > 70 | HO_CL, RB_CL × outright; CL = control vs tf | fast |
+| `mr` | `rsi_30_70_ts12` | same on the M1–M2 spread | CL, HO × ts12 | fast |
+
+- **Why these markets:** trend from slow physical adjustment (flat price and cracks); fast momentum from flows (CTAs trade flat price, not cracks); mean reversion needs a restoring force (refinery run cuts/increases bound cracks, storage cost bounds time spreads). CL outright in `mr` is a counter-test: if trend works on CL, RSI-contrarian should lose there.
+- **No look-ahead:** additive back-adjustment shifts all points up to t by the same constant, so differences, crosses, RSI and MACD at t only use data up to t.
+- **Known caveats:** RB_CL `mr` may lose for a seasonal reason (spring crack build-up), not because mean reversion fails; MACD/SMA files are rounded to 3 dp (coarse for RB/HO in USD/gal); ts12 costs use 2 legs per side (conservative: listed spreads trade as one instrument).
+- **Excluded for now:** ts12 for tf/mom (only if outright tf works), mom on cracks, breakout (`brk20`, overlaps roc20_z/px_sma50), parameter grids.
+- **IS results (16-12-2026, Sharpe / net_R):**
+
+    | set | CL | HO | RB | HO_CL | RB_CL |
+    |---|---|---|---|---|---|
+    | tf sma_20_50 | 0.22 / 16 | 0.41 / 29 | 0.32 / 23 | −0.63 / −45 | −0.67 / −51 |
+    | tf px_sma50 | 0.14 / 12 | 0.72 / 52 | 0.07 / 5 | −0.33 / −23 | −0.53 / −45 |
+    | tf tsmom_60 | 0.08 / 6 | 0.25 / 19 | 0.10 / 8 | −0.63 / −44 | −0.35 / −30 |
+    | mom macd_hist | 0.34 / 15 | 0.39 / 17 | 0.17 / 8 | – | – |
+    | mom roc20_z | −0.11 / −4 | 0.24 / 8 | 0.64 / 21 | – | – |
+    | mr rsi_30_70 | 0.18 / 6 (control) | – | – | −0.38 / −14 | 0.21 / 7 |
+    | mr rsi_30_70_ts12 | −1.64 / −107 | −0.19 / −10 | – | – | – |
+
+  - **Trend works on flat price, fails on cracks:** 9/9 flat-price tf combos positive, 6/6 crack combos negative. Consistent with economics: refinery run changes pull cracks back, they don't trend.
+  - **mr did not confirm "cracks mean-revert":** HO_CL −0.38, RB_CL +0.21 (mixed). tf failing on cracks ≠ RSI working; flipping tf on cracks would be data-mining.
+  - **HO px_sma50 0.72** sits on the luck bar (~0.7 for 26 combos) with CL/RB siblings near 0 → not trusted alone.
+  - **CL ts12 RSI −107R:** costs (2 legs/side on small spread VaR) + a few Mar-20 blow-ups (one −12R trade). Open question: ts12 cost assumption (listed spreads trade as one instrument at 1 tick) — also affects r2v ts12.
+  - **Candidates (consistent, not highest):** `tf/sma_20_50` and `mom/macd_hist` on CL/HO/RB. CL/HO/RB trend together, so 3/3 ≠ 3 independent confirmations.
+  - **IS deep-dive (sum R by entry year):**
+
+    | | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 |
+    |---|---|---|---|---|---|---|---|
+    | sma CL | 8.1 | −4.8 | 11.7 | −8.1 | −6.1 | 22.4 | −9.0 |
+    | sma HO | 10.3 | 0.5 | 4.5 | 3.8 | −12.3 | 28.1 | −9.3 |
+    | sma RB | 6.3 | 1.2 | 3.7 | −4.2 | −7.7 | 28.6 | −5.2 |
+    | macd CL | −4.9 | −1.6 | 13.4 | 5.8 | 1.4 | 0.0 | 0.9 |
+    | macd HO | −4.8 | 16.9 | 11.1 | −7.0 | −0.6 | 1.4 | −0.3 |
+    | macd RB | −2.8 | −6.2 | 10.0 | −4.0 | −5.1 | 14.8 | 1.4 |
+
+    - `sma_20_50`: ex-2020 negative on all three (CL −8, HO −3, RB −6R). Classic trend skew: top 5 trades ≈ +45R, the rest −31 … −37R; avg win ≈ 4R vs loss ≈ −2R, hit 39–43%. 2021 negative on all three despite the rally (3-VaR SL hit on pullbacks).
+    - `macd_hist`: no tail dependence (ex-top5 ≈ 0), symmetric ±1.6R, hit 54–56% on ~95 trades (SE ≈ 5% → within 1 SE of a coin flip). Gains in 2016–17, 2018–21 flat. RB short side −15R.
+    - **Portfolio note:** sma_20_50 and r2v earn in the same episodes (2015 crash, 2020) → one regime-break bet expressed twice, little diversification.
+  - **Pre-reveal prediction (on record):** sma_20_50 passes OOS thanks to 2022 trends (same one-episode caveat as r2v); macd_hist fails. Same rule: OOS net_R > 0 and Sharpe ≥ ½ IS. Bars: sma CL 0.11, HO 0.21, RB 0.16; macd CL 0.17, HO 0.20, RB 0.09.
+  - **Not revealed (weak on IS):** px_sma50, tsmom_60, roc20_z, all crack tf sets, rsi_30_70, rsi_30_70_ts12.
+- **OOS verdict (revealed 16-12-2026, 2022 – Apr-24; sets frozen).** Rule: OOS net_R > 0 and Sharpe ≥ ½ IS.
+
+    | set × ticker | IS Sharpe / net_R | OOS Sharpe / net_R | bar | result |
+    |---|---|---|---|---|
+    | sma_20_50 CL | 0.22 / 16.4 | 0.20 / 5.0 | 0.11 | PASS |
+    | sma_20_50 HO | 0.41 / 28.9 | 0.53 / 21.8 | 0.21 | PASS |
+    | sma_20_50 RB | 0.32 / 23.3 | −0.02 / −0.5 | 0.16 | FAIL |
+    | macd_hist CL | 0.34 / 15.2 | 0.34 / 5.1 | 0.17 | PASS |
+    | macd_hist HO | 0.39 / 16.6 | 0.40 / 6.3 | 0.20 | PASS |
+    | macd_hist RB | 0.17 / 8.0 | −0.86 / −12.3 | 0.09 | FAIL |
+
+  - **Prediction half wrong:** sma passed as expected (on CL/HO); macd was expected to fail and passed on CL/HO.
+  - **sma_20_50 = again the Q1-22 episode:** HO one trade +31.5R (ex-top3 −19.6R), CL ex-top3 −7.7R; Q1-22 = CL +7.9, HO +31.5, RB +11.9, the rest mostly negative. Shorts lose OOS on all three. Same regime-break bet as r2v.
+  - **macd_hist CL/HO = the only result so far NOT driven by Q1-22:** OOS Sharpe ≈ IS (0.34/0.34, 0.39/0.40); Q1-22 negative on CL (−4.6R) and HO (−2.4R), gains spread over 2022Q2–2023Q3; both sides positive. Small in size (≈ +5…6R over 2.3y), hit 50% OOS → modest, but the one candidate that could diversify r2v/sma.
+  - **RB fails both** (and was the weakest IS on macd). Hypothesis (untested): RB M1 carries the summer/winter grade regime, which breaks indicator signals around the RVP switch.
+  - **Curiosity side-effect (rejected sets, no promotion):** sma_20_50 on cracks, negative IS (−0.63 / −0.67), was strongly positive OOS (HO_CL +0.62 / +45.8R, RB_CL +0.52 / +16.2R): the 2022 refining shortage was a crack super-trend. "Cracks don't trend" holds 2015–21 but not in a refining-capacity shock → regime-dependent; logged as hypothesis only.
+  - **Status after OOS:** sma_20_50 CL/HO and macd_hist CL/HO → not rejected, candidates for live paper tracking with r2v survivors. macd_hist is the diversifier; sma_20_50 overlaps r2v.
+- **Discussion notes:** "momentum" in the first draft was really trend; desk distinction used here: trend = direction, slow, always in; momentum = speed/acceleration, fast, only strong moves. tsmom rationale: slow physical adjustment, slow information diffusion/herding, CTA flows (Moskowitz–Ooi–Pedersen 2012). `brk20` dropped (overlaps roc20_z/px_sma50), RSI added as the mean-reversion counter-test.
+- **Status:** OOS revealed 16-12-2026: sma_20_50 and macd_hist pass on CL/HO, fail on RB. Next: live paper tracking.
 
 ### 2.4 Composite: seasonality + momentum (later)
 Seasonal reversion says "stretched", momentum says "still running, wait". Combine step between signals and engine.

@@ -1,10 +1,12 @@
 """Signal generation: what position do we want at the close of day t?
 
-Signals are NOT lagged here. The one-day execution lag lives only in
+Strategies: r2v (roll-to-VaR carry), tf (trend), mom (momentum), mr (mean
+reversion). Signals are NOT lagged here. The one-day execution lag lives only in
 backtest/engine.py. Layer rules: .claude/rules/trading.md
 (levels from fixed, changes/risk from radj, join on matkey).
 """
 
+import numpy as np
 import pandas as pd
 
 from backtest.io import (
@@ -187,9 +189,129 @@ def _build_r2v(ticker: str, source: str, params: dict) -> pd.DataFrame:
     return apply_blackout(signals, (p.get("blackout_months") or {}).get(ticker))
 
 
+# ---------------------------------------------------------------------------
+# Indicator strategies: tf (trend), mom (momentum), mr (mean reversion)
+# All on radj, per traded mseries. Additive back-adjustment shifts every
+# point up to t by the same constant, so differences, crosses, RSI and
+# MACD at t use no future information.
+# ---------------------------------------------------------------------------
+
+def _sign(values: pd.Series) -> pd.Series:
+    """+1 / -1 / 0 (NaN -> 0)."""
+    return np.sign(values).fillna(0).astype(int)
+
+
+def signal_sma_cross(base: pd.DataFrame, fast: pd.Series, slow: pd.Series) -> pd.DataFrame:
+    """tf: long while SMA(fast) > SMA(slow), short while below (always in)."""
+    value = fast - slow
+    return base.assign(signal_value=value, signal=_sign(value))
+
+
+def signal_px_sma(base: pd.DataFrame, sma: pd.Series) -> pd.DataFrame:
+    """tf: long while radj > SMA, short while below (always in)."""
+    value = base["value"] - sma
+    return base.assign(signal_value=value, signal=_sign(value))
+
+
+def signal_tsmom(base: pd.DataFrame, lookback: int) -> pd.DataFrame:
+    """tf: sign of the radj change over the last `lookback` rows (always in)."""
+    value = base.groupby("mseries")["value"].diff(lookback)
+    return base.assign(signal_value=value, signal=_sign(value))
+
+
+def signal_roc_z(base: pd.DataFrame, var: pd.Series, lookback: int, threshold: float) -> pd.DataFrame:
+    """mom: z = radj change over `lookback` / (VaR * sqrt(lookback)).
+
+    VaR is a 1-day number, so it is scaled to the horizon. +1 if z > threshold,
+    -1 if z < -threshold, else 0 (only strong moves are traded).
+    """
+    change = base.groupby("mseries")["value"].diff(lookback)
+    value = change / (var * np.sqrt(lookback))
+    value = value.where(var > 0)
+    signal = pd.Series(0, index=base.index)
+    signal[value > threshold] = 1
+    signal[value < -threshold] = -1
+    return base.assign(signal_value=value, signal=signal)
+
+
+def signal_macd_cross(base: pd.DataFrame, histogram: pd.Series) -> pd.DataFrame:
+    """mom: event signal on the day the MACD histogram crosses 0.
+
+    +1 when it goes from <= 0 to > 0, -1 from >= 0 to < 0, else 0. The exit
+    profile closes the trade (no flip exit needed).
+    """
+    prev = histogram.groupby(base["mseries"]).shift(1)
+    signal = pd.Series(0, index=base.index)
+    signal[(prev <= 0) & (histogram > 0)] = 1
+    signal[(prev >= 0) & (histogram < 0)] = -1
+    return base.assign(signal_value=histogram, signal=signal)
+
+
+def signal_rsi_band(base: pd.DataFrame, rsi: pd.Series, lower: float, upper: float) -> pd.DataFrame:
+    """mr: long while RSI < lower (oversold), short while RSI > upper (overbought)."""
+    signal = pd.Series(0, index=base.index)
+    signal[rsi < lower] = 1
+    signal[rsi > upper] = -1
+    return base.assign(signal_value=rsi, signal=signal)
+
+
+def _layer(ticker: str, source: str, layer: str, dataset: str, base: pd.DataFrame) -> pd.Series:
+    """Indicator values aligned to base rows on (_date, mseries)."""
+    data = load_px(ticker, source, layer, dataset)[["_date", "mseries", "value"]]
+    merged = base[["_date", "mseries"]].merge(data, on=["_date", "mseries"], how="left")
+    return pd.Series(merged["value"].to_numpy(), index=base.index)
+
+
+def _build_indicator(ticker: str, source: str, params: dict) -> pd.DataFrame:
+    """Shared builder for tf / mom / mr; p['signal'] picks the rule."""
+    p = params["params"]
+    dataset = p["dataset"]
+    radj = load_px(ticker, source, "radj", dataset)
+    base = (
+        radj.loc[radj["mseries"].isin([int(m) for m in p["mseries"]]),
+                 ["_date", "mseries", "matkey", "value"]]
+        .sort_values(["mseries", "_date"])
+        .reset_index(drop=True)
+    )
+
+    rule = p["signal"]
+    if rule == "sma_cross":
+        out = signal_sma_cross(
+            base,
+            _layer(ticker, source, f"sma/sma{p['fast']}", dataset, base),
+            _layer(ticker, source, f"sma/sma{p['slow']}", dataset, base),
+        )
+    elif rule == "px_sma":
+        out = signal_px_sma(base, _layer(ticker, source, f"sma/sma{p['period']}", dataset, base))
+    elif rule == "tsmom":
+        out = signal_tsmom(base, int(p["lookback"]))
+    elif rule == "roc_z":
+        var = _layer(ticker, source, f"var/{params['global']['var_parameter']}", dataset, base)
+        out = signal_roc_z(base, var, int(p["lookback"]), float(p["threshold"]))
+    elif rule == "macd_cross":
+        out = signal_macd_cross(
+            base, _layer(ticker, source, f"macd/{p['macd']}/histogram", dataset, base)
+        )
+    elif rule == "rsi_band":
+        out = signal_rsi_band(
+            base,
+            _layer(ticker, source, f"rsi/rsi{p['period']}", dataset, base),
+            float(p["lower"]),
+            float(p["upper"]),
+        )
+    else:
+        raise ValueError(f"Unknown signal rule '{rule}'.")
+
+    out["signal_value"] = out["signal_value"].round(4)
+    return out[["_date", "mseries", "matkey", "signal_value", "signal"]]
+
+
 # strategy name -> builder(ticker, source, params) -> signal frame
 SIGNAL_BUILDERS = {
     "r2v": _build_r2v,
+    "tf": _build_indicator,
+    "mom": _build_indicator,
+    "mr": _build_indicator,
 }
 
 

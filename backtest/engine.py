@@ -11,6 +11,12 @@ Sizing: lots = min(floor(budget / (VaR_eff * contract_size)), max_lots), fixed
 at entry, with VaR_eff = max(VaR60_{t-1}, var_floor). TP/SL use VaR_eff too.
 Costs: cost_per_side * legs * contract_size * lots, on entry and on exit.
 No entry on the same day as an exit; re-entry from the next settle.
+Roll (param_set roll_mode, default "exit"):
+    "exit"     -> the trade closes when the held matkey changes (ROLL), re-entry
+                  from the next settle if the signal is still on (r2v sets).
+    "same_day" -> the position is rolled into the new contract at the same
+                  settle (calendar roll): same trade, same lots, TP/SL/max-hold
+                  counters carry on, roll cost = exit + entry cost; `rolls` counts it.
 """
 
 import math
@@ -64,6 +70,7 @@ TRADE_COLUMNS = [
     "days_held",
     "exit_reason",   # SL / TP / MAXHOLD / ROLL / FLIP / END (still open at data end)
     "is_reentry",
+    "rolls",         # same-day rolls inside the trade (roll_mode same_day)
     "gross_pnl",
     "cost",
     "net_pnl",
@@ -98,6 +105,9 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
     lot_cap = max_lots(params, ticker)
     max_hold = ex["max_hold"]                    # None = no max hold (exit by TP/SL/roll)
     exit_on_flip = bool(ex["exit_on_flip"])
+    roll_mode = params["params"].get("roll_mode", "exit")
+    if roll_mode not in ("exit", "same_day"):
+        raise ValueError(f"Unknown roll_mode '{roll_mode}' (exit | same_day).")
 
     daily, trades = [], []
     pos = None                 # open trade state
@@ -129,10 +139,18 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
                 reason = "TP"
             elif max_hold is not None and pos["days"] >= int(max_hold):
                 reason = "MAXHOLD"
-            elif row["matkey"] != pos["matkey"]:
+            elif row["matkey"] != pos["matkey"] and roll_mode == "exit":
                 reason = "ROLL"
             elif exit_on_flip and prev["signal"] != pos["side"]:
                 reason = "FLIP"
+
+            if reason is None and row["matkey"] != pos["matkey"]:
+                # same_day: calendar roll into the new contract at this settle.
+                roll_cost = 2 * cost_per_lot * pos["lots"]
+                cost += roll_cost
+                pos["cost"] += roll_cost
+                pos["matkey"] = row["matkey"]
+                pos["rolls"] += 1
 
             if reason:
                 exit_cost = cost_per_lot * pos["lots"]
@@ -163,7 +181,9 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
                         "var": float(var),
                         "floored": bool(floored),
                         "capped": bool(capped),
-                        "matkey": row["matkey"],
+                        "matkey": row["matkey"],          # contract held now
+                        "entry_matkey": row["matkey"],    # contract at entry
+                        "rolls": 0,
                         "entry_date": row["_date"],
                         "signal_value": prev["signal_value"],
                         "is_reentry": last_exit_day == i - 1 and last_exit_side == side,
@@ -192,7 +212,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
 
 def _close(pos: dict, exit_date, reason: str) -> dict:
     return {
-        "matkey": pos["matkey"],
+        "matkey": pos["entry_matkey"],
         "entry_date": pos["entry_date"],
         "exit_date": exit_date,
         "side": pos["side"],
@@ -204,6 +224,7 @@ def _close(pos: dict, exit_date, reason: str) -> dict:
         "days_held": pos["days"],
         "exit_reason": reason,
         "is_reentry": bool(pos["is_reentry"]),
+        "rolls": pos["rolls"],
         "gross_pnl": round(pos["gross"], 2),
         "cost": round(pos["cost"], 2),
         "net_pnl": round(pos["gross"] - pos["cost"], 2),

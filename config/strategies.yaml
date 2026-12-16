@@ -26,8 +26,9 @@ global:
   # Liquidity cap on lots per trade (desk estimate, all datasets).
   max_lots: {CL: 1000, RB: 500, HO: 500, RB_CL: 250, HO_CL: 250}
 
-# Positions are always closed on the roll (radj matkey change); re-entry
-# from the next settle if the signal is still on.
+# Roll: by default (roll_mode: exit) positions close on the roll (radj matkey
+# change), re-entry from the next settle if the signal is still on (r2v).
+# roll_mode: same_day carries the position into the new contract (tf/mom/mr).
 exit_profiles:
   fast:  {sl_var: 1.5, tp_var: 1.5,  max_hold: 10, exit_on_flip: false}
   swing: {sl_var: 3.0, tp_var: 3.0,  max_hold: null, exit_on_flip: false}   # hold until roll
@@ -147,3 +148,77 @@ strategies:
         # RVP kink in either leg pair of the fly: held near leg Mar/Apr/Sep/Oct
         blackout_months: {RB: [3, 4, 9, 10], RB_CL: [3, 4, 9, 10]}
         exit_profile: swing
+
+  # --- Indicator strategies (16-12-2026). All on radj M1, textbook parameters
+  # fixed a priori (not tuned). roll_mode same_day = calendar roll, the position
+  # is carried into the new contract (see backtest/engine.py).
+  tf:                                   # trend following, always in
+    param_sets:
+      sma_20_50:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: sma_cross               # long SMA20 > SMA50, short below
+        fast: 20
+        slow: 50
+        roll_mode: same_day
+        exit_profile: trend
+      px_sma50:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: px_sma                  # long radj > SMA50, short below
+        period: 50
+        roll_mode: same_day
+        exit_profile: trend
+      tsmom_60:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: tsmom                   # sign of the 60-day radj change
+        lookback: 60
+        roll_mode: same_day
+        exit_profile: trend
+
+  mom:                                  # momentum: strong / accelerating moves only
+    param_sets:
+      roc20_z:
+        tickers: [CL, HO, RB]
+        dataset: outright
+        mseries: [1]
+        signal: roc_z                   # z = 20d radj change / (VaR60 * sqrt(20))
+        lookback: 20
+        threshold: 1.0                  # long z > 1, short z < -1, else flat
+        roll_mode: same_day
+        exit_profile: fast
+      macd_hist:
+        tickers: [CL, HO, RB]
+        dataset: outright
+        mseries: [1]
+        signal: macd_cross              # event: histogram crosses 0
+        macd: macd12_26_9
+        roll_mode: same_day
+        exit_profile: fast
+
+  mr:                                   # mean reversion where economics pull back
+    param_sets:
+      rsi_30_70:
+        tickers: [HO_CL, RB_CL, CL]     # CL = control vs tf
+        dataset: outright
+        mseries: [1]
+        signal: rsi_band                # long RSI14 < 30, short RSI14 > 70
+        period: 14
+        lower: 30
+        upper: 70
+        roll_mode: same_day
+        exit_profile: fast
+      rsi_30_70_ts12:
+        tickers: [CL, HO]               # time spreads, bounded by storage
+        dataset: ts12
+        mseries: [1]
+        signal: rsi_band
+        period: 14
+        lower: 30
+        upper: 70
+        roll_mode: same_day
+        exit_profile: fast
