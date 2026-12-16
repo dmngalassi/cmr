@@ -1,6 +1,6 @@
 # CMR trading strategies
 
-Status: **DRAFT v0.7 (16-12-2026)**: full re-run with revised costs (crack 0.01) + cost filter (1.3b); IS tables in section 2 overwritten. OOS re-revealed for all sets after the re-run: candidate verdicts identical to the first reveal.
+Status: **DRAFT v0.8 (16-12-2026)**: added 2.6 inventory strategies (`inv_surp`, `inv_lvl`) on EIA weekly stocks, IS only. v0.7: full re-run with revised costs (crack 0.01) + cost filter (1.3b); OOS re-revealed for all sets, candidate verdicts identical to the first reveal.
 Rules that apply everywhere: `.claude/rules/trading.md` (radj for changes, fixed for levels, join on `matkey`).
 
 ---
@@ -319,6 +319,75 @@ Seasonal reversion says "stretched", momentum says "still running, wait". Combin
 
 ### 2.5 CTA positioning (phase 2)
 Replicate CTA trend models (multi-lookback 20–250d, vol-targeted) to estimate positioning and trigger levels; validate vs CFTC COT managed money. Needs deeper design.
+
+### 2.6 Inventory / fundamentals: `inv_surp`, `inv_lvl` (16-12-2026)
+Code: `strategies/inventory.py` (registered in `signals.py`). Data: `data/eia/weekly/detailed/stocks.parquet` (WPSR psw02, local history from 25-12-2009; Google Sheets keeps 260 weeks only). Trade radj M1, `roll_mode: same_day`. Low stocks / tighter than normal = **long**.
+
+| Series (`series`) | Prefix | Ticker |
+|---|---|---|
+| `stocks_crude_commercial_cushing` | `cush` | CL |
+| `stocks_crude_commercial` (ex-SPR) | `crude` | CL |
+| `stocks_gasoline_total` | `gaso` | RB |
+| `stocks_distillate` | `dist` | HO |
+
+- **Seasonal base:** for week t and k = 1..5, the stored week nearest to t − k years (±3 days). `avg5y` = mean level, `d_exp` = mean weekly change. Needs all 5 → first values Jan-2015.
+- **`inv_surp`** (profile `fast`): surprise = Δstocks − d_exp; z = Σ last n surprises / (sd × √n), sd = rolling std of the weekly surprise (156w, min 52, incl. t). Long z ≤ −1.0, short z ≥ +1.0 (fixed, no fitting). n = 1 (control), 4, 8 → `{prefix}_s1/s4/s8`. Live from Dec-2015.
+- **`inv_lvl`** (profile `trend`): dev_pct = stocks / avg5y − 1 vs its rolling p20/p80 (156w, min 52, incl. t). Long dev ≤ p20 **and** < 0; short dev ≥ p80 **and** > 0 (r2v sign rule). `{prefix}_p80`.
+- **Timing:** release = week ending (Fri) + 5 days, +1 day per US federal holiday Mon–Wed of that week (approximate on a few Christmas/New Year weeks). WPSR 10:30 ET is before the settle, so `entry: release_day` stamps the weekly signal on the last trading day **before** the release → engine entry at the release-day settle (TAS). Stamp = timing convention, no post-release data used. `entry: next_day` = Thursday-settle robustness. Releases after the last price date are not stamped.
+- **Output:** besides the daily `signals/outright.parquet`, each set writes `signals/weekly_outright.parquet` (valuedate, release_date, stamp_date, stocks, avg5y, d_act, d_exp, surprise, cum, sd, dev_pct, lo, hi, signal_value, signal).
+- **No consensus data:** the surprise is vs the seasonal norm, not vs analysts, so this tests post-release drift of the cumulated imbalance. Nowcast (own expectation) parked.
+
+**IS results (16-12-2026, Sharpe / net_R, IS 2016–21):**
+
+| param_set | CL | HO | RB | Thu entry (`next_day`) |
+|---|---|---|---|---|
+| cush_s1 | 0.36 / 15.6 | – | – | 0.19 |
+| cush_s4 | 0.06 / 3.2 | – | – | – |
+| cush_s8 | −0.07 / −3.7 | – | – | – |
+| crude_s1 | 0.32 / 15.4 | – | – | 0.26 |
+| **crude_s4** | **0.55 / 27.8** | – | – | 0.61 |
+| crude_s8 | 0.28 / 14.0 | – | – | 0.07 |
+| dist_s1 | – | 0.00 / 0.1 | – | – |
+| **dist_s4** | – | **0.44 / 19.6** | – | 0.63 |
+| **dist_s8** | – | **0.51 / 23.8** | – | 0.73 |
+| gaso_s1 | – | – | 0.45 / 20.7 | 0.31 |
+| gaso_s4 | – | – | −0.41 / −19.8 | – |
+| gaso_s8 | – | – | −0.48 / −20.7 | – |
+| inv_lvl `*_p80` | crude −0.38, cush −0.01 | −0.09 | −0.16 | – |
+
+- Level (`inv_lvl`) fails everywhere: 11–30 trades, the slow state is already in the curve (r2v).
+- Flow (`inv_surp`) works on crude (total > Cushing) and distillate at 4–8 weeks; gasoline only at 1 week and flips sign at 4–8 (seasonal norm too crude for gasoline: spec/blending swings).
+- Thursday entry does not kill the edge (crude_s4, dist_s4/s8 even better) → drift, not only the release-day reaction.
+- Concentration: crude_s4 earns on shorts, 2018–19 and 2021, loses 2020. dist_s4/s8 earn on longs, mostly 2021 (HO bull year: beta risk).
+- **Overlap with survivors (IS 2016–21, daily net PnL):** corr +0.2–0.3 with r2v (same side 70–90% when both on, but both on only ~15–20% of days), ~0 with tf, −0.1/−0.2 with mom macd; corr with the M1 move 0.05–0.13 (not beta). 50/50 VaR pairs lift Sharpe in every pairing for crude_s4 / dist_s4 / dist_s8 (e.g. CL r2v fast10_p80 0.61 → 0.75, HO mom macd 0.53 → 0.80). Cushing ≈ r2v (92% same side as trend_p80), adds nothing → dropped.
+
+**"Tight and tightening" (`level_filter`, 16-12-2026, IS survivors only).** Keep the `inv_surp` signal only if the level agrees: `sign` → long needs dev_pct < 0, short dev_pct > 0; `pct` → dev_pct beyond its rolling p20/p80 (inv_lvl bands). Sets `{crude_s4, dist_s4, dist_s8}_tt / _tt80`.
+
+| param_set | Sharpe | net_R | IS trades | hit | avg/trade |
+|---|---|---|---|---|---|
+| crude_s4 | 0.55 | 27.8 | 120 | 0.57 | 23k |
+| **crude_s4_tt** | **0.94** | **36.8** | 60 | 0.65 | 61k |
+| crude_s4_tt80 | 0.26 | 8.5 | 52 | 0.56 | 16k |
+| dist_s4 | 0.44 | 19.6 | 100 | 0.52 | 20k |
+| dist_s4_tt / _tt80 | 0.19 / 0.14 | 6.2 / 4.0 | 55 / 42 | 0.45 / 0.48 | 11k / 10k |
+| dist_s8 | 0.51 | 23.8 | 112 | 0.52 | 21k |
+| dist_s8_tt / _tt80 | 0.23 / 0.00 | 8.2 / 0.0 | 62 / 52 | 0.48 / 0.46 | 13k / 0k |
+
+- Crude: the sign filter removes the bad half (hit 0.57 → 0.65, avg/trade ×2.6, 2020 loss halved, longs turn positive). Strict pct filter is too tight.
+- Distillate: the filter hurts. Tightening from loose levels (turning points) is where distillate earns.
+- Inconsistent across products → treat crude_s4_tt with suspicion (22 sets tested on IS so far).
+- **OOS candidates (decided before reveal):** CL crude_s4, CL crude_s4_tt, HO dist_s4, HO dist_s8.
+
+**OOS revealed 16-12-2026** (rule 1.8: OOS > 0 and OOS Sharpe ≥ ½ IS):
+
+| param_set | IS Sharpe / net_R | OOS Sharpe / net_R | OOS trades | Verdict |
+|---|---|---|---|---|
+| CL crude_s4 | 0.55 / 27.8 | −0.13 / −1.7 | 31 | fail → idea |
+| CL crude_s4_tt | 0.94 / 36.8 | −0.07 / −0.8 | 22 | fail → idea |
+| HO dist_s4 | 0.44 / 19.6 | −0.36 / −4.6 | 30 | fail → idea |
+| **HO dist_s8** | 0.51 / 23.8 | **0.49 / 7.2** | 32 | **pass** (caveat: OOS PnL all 2022, longs; 2023–24 negative) |
+
+- **Status:** HO dist_s8 joins the survivors on probation (live paper tracking); crude inventory signals back to "idea" (the tt filter did not survive: IS-fitted, as suspected).
 
 ---
 

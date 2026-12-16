@@ -1,7 +1,8 @@
 """Signal generation: what position do we want at the close of day t?
 
 Strategies: r2v (roll-to-VaR carry), tf (trend), mom (momentum), mr (mean
-reversion). Signals are NOT lagged here. The one-day execution lag lives only in
+reversion), seas (seasonal), inv_surp / inv_lvl (EIA weekly stocks, see
+strategies/inventory.py). Signals are NOT lagged here. The one-day execution lag lives only in
 backtest/engine.py. Layer rules: .claude/rules/trading.md
 (levels from fixed, changes/risk from radj, join on matkey).
 """
@@ -18,6 +19,7 @@ from backtest.io import (
     sst_dir,
     write_params_snapshot,
 )
+from strategies.inventory import WEEKLY_COLUMNS, build_inventory
 
 
 SIGNAL_COLUMNS = [
@@ -371,6 +373,24 @@ def _build_indicator(ticker: str, source: str, params: dict) -> pd.DataFrame:
     return out[["_date", "mseries", "matkey", "signal_value", "signal"]]
 
 
+def _build_inv(ticker: str, source: str, params: dict) -> pd.DataFrame:
+    """inv_surp / inv_lvl: daily signal for the engine; also saves the weekly
+    table (stocks, 5y base, surprise, z / dev_pct, thresholds, release and
+    stamp dates) to signals/weekly_<dataset>.parquet for review."""
+    daily, weekly = build_inventory(ticker, source, params)
+
+    weekly = weekly.reset_index()
+    for column in ("valuedate", "release_date", "stamp_date"):
+        weekly[column] = pd.to_datetime(weekly[column]).dt.strftime(DATE_FORMAT)
+    for column in WEEKLY_COLUMNS[3:-1]:
+        weekly[column] = pd.to_numeric(weekly[column], errors="coerce").round(4)
+    weekly["signal"] = weekly["signal"].astype(int)
+
+    folder = sst_dir(source, ticker, params["strategy"], params["param_set"]) / "signals"
+    save_table(weekly, folder / f"weekly_{params['params']['dataset']}.parquet", WEEKLY_COLUMNS)
+    return daily
+
+
 # strategy name -> builder(ticker, source, params) -> signal frame
 SIGNAL_BUILDERS = {
     "r2v": _build_r2v,
@@ -378,6 +398,8 @@ SIGNAL_BUILDERS = {
     "mom": _build_indicator,
     "mr": _build_indicator,
     "seas": _build_indicator,
+    "inv_surp": _build_inv,
+    "inv_lvl": _build_inv,
 }
 
 

@@ -276,3 +276,42 @@ strategies:
         long_max: 0
         roll_mode: same_day
         exit_profile: fast
+
+  # --- Inventory / fundamentals (16-12-2026). EIA weekly stocks (WPSR psw02,
+  # local history from 25-12-2009), radj M1. Low stocks / tighter than normal
+  # = long. 5y same-week base -> first values 2015; sd / percentile windows
+  # need >= 52 weeks -> live from ~2016, IS = 2016-2021. Thresholds fixed a
+  # priori (not tuned). entry release_day: signal stamped the trading day
+  # before the Wednesday release -> engine entry at the release-day settle
+  # (TAS); next_day = robustness variant. Series in the param_set name
+  # because CL has two (cush / crude). Rules: STRATEGIES.md 2.6.
+  inv_surp:                             # cumulative surprise vs 5y seasonal change, z-score
+    param_sets:
+      cush_s1:  {tickers: [CL], series: stocks_crude_commercial_cushing, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      cush_s4:  {tickers: [CL], series: stocks_crude_commercial_cushing, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      cush_s8:  {tickers: [CL], series: stocks_crude_commercial_cushing, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s1: {tickers: [CL], series: stocks_crude_commercial, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s4: {tickers: [CL], series: stocks_crude_commercial, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s8: {tickers: [CL], series: stocks_crude_commercial, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s1:  {tickers: [RB], series: stocks_gasoline_total, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s4:  {tickers: [RB], series: stocks_gasoline_total, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s8:  {tickers: [RB], series: stocks_gasoline_total, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s1:  {tickers: [HO], series: stocks_distillate, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4:  {tickers: [HO], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8:  {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      # "Tight and tightening" (16-12-2026, IS survivors only): surprise kept
+      # only when the level agrees. sign: dev_pct < 0 for longs / > 0 for shorts;
+      # pct: dev_pct beyond its rolling p20 / p80 (the inv_lvl bands).
+      crude_s4_tt:   {tickers: [CL], series: stocks_crude_commercial, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: sign, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s4_tt80: {tickers: [CL], series: stocks_crude_commercial, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4_tt:    {tickers: [HO], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: sign, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4_tt80:  {tickers: [HO], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8_tt:    {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: sign, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8_tt80:  {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+
+  inv_lvl:                              # stocks vs 5y same-week average (dev_pct), rolling p20/p80
+    param_sets:
+      cush_p80:  {tickers: [CL], series: stocks_crude_commercial_cushing, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+      crude_p80: {tickers: [CL], series: stocks_crude_commercial, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+      gaso_p80:  {tickers: [RB], series: stocks_gasoline_total, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+      dist_p80:  {tickers: [HO], series: stocks_distillate, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
