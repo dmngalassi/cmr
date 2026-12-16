@@ -15,9 +15,13 @@ global:
     is_end: 31-12-2021          # valuedate/entry_date <= is_end -> IS, else OOS
   # Cost per side of one outright lot, in the price's uom = 1 tick:
   # CL 0.01 USD/bbl ($10); RB/HO 0.0001 USD/gal ($4.20);
-  # cracks = both legs in USD/bbl: 0.01 + 0.0001 x 42 = 0.0142 ($14.20).
-  cost_per_side: {CL: 0.01, RB: 0.0001, HO: 0.0001, RB_CL: 0.0142, HO_CL: 0.0142}
+  # cracks 0.01 USD/bbl ($10) = CME listed crack tick (16-12-2026, was 0.0142 = two legs).
+  cost_per_side: {CL: 0.01, RB: 0.0001, HO: 0.0001, RB_CL: 0.01, HO_CL: 0.01}
   legs_per_dataset: {outright: 1, ts12: 2}   # calendar spread = 2x the outright cost
+  # Tradability filter (16-12-2026): skip an entry / re-entry when the round-trip
+  # cost (2 x cost_per_side x legs) / VaR_eff(t-1) > max_cost_pct_var. Open
+  # positions and same-day rolls are never blocked. null = off.
+  max_cost_pct_var: 0.05
   # VaR floor = 5 ticks of the traded instrument (measurement argument: VaR60 is
   # ~the 3rd-worst of 60 whole-tick moves; below ~5 ticks 1 day changes it by >20%).
   # VaR_eff = max(VaR60, floor) in the r2v denominator, sizing and TP/SL.
@@ -220,5 +224,55 @@ strategies:
         period: 14
         lower: 30
         upper: 70
+        roll_mode: same_day
+        exit_profile: fast
+
+  # --- Seasonality (16-12-2026). EIA layers start 2015 (pre-2015 = export-ban
+  # WTI / heating-oil HO, a different market), so 4-year lookback: first signal
+  # 2019, IS = 2019-2021. Both thresholds fixed before any run.
+  seas:                                 # seasonal mean reversion
+    param_sets:
+      seas_10d_3of4:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: seasonal_rank           # 10d radj move vs same window in past 4 years
+        lookback: 10
+        years: 4
+        short_min: 3                    # beats >= 3 of 4 -> short (too strong)
+        long_max: 1                     # beats <= 1 of 4 -> long (too weak)
+        roll_mode: same_day
+        exit_profile: fast
+      seas_10d_3of4_ts12:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: ts12
+        mseries: [1]
+        signal: seasonal_rank
+        lookback: 10
+        years: 4
+        short_min: 3
+        long_max: 1
+        roll_mode: same_day
+        exit_profile: fast
+      seas_10d_4of4:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: seasonal_rank
+        lookback: 10
+        years: 4
+        short_min: 4                    # beats all 4 -> short
+        long_max: 0                     # beats none -> long
+        roll_mode: same_day
+        exit_profile: fast
+      seas_10d_4of4_ts12:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: ts12
+        mseries: [1]
+        signal: seasonal_rank
+        lookback: 10
+        years: 4
+        short_min: 4
+        long_max: 0
         roll_mode: same_day
         exit_profile: fast

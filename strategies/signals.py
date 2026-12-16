@@ -255,6 +255,63 @@ def signal_rsi_band(base: pd.DataFrame, rsi: pd.Series, lower: float, upper: flo
     return base.assign(signal_value=rsi, signal=signal)
 
 
+def signal_seasonal_rank(
+    base: pd.DataFrame,
+    lookback: int,
+    years: int,
+    short_min: int,
+    long_max: int,
+) -> pd.DataFrame:
+    """seas: rank the current `lookback`-day radj move vs the same point of
+    the same contract's cycle in each of the previous `years` years.
+
+    Contract-aligned (not calendar): for date t holding delivery month m of
+    year Y with d trading days left before its roll, the past move for year
+    Y-k is the `lookback` change on the day the same mseries held month m of
+    year Y-k with d days to roll (nearest d if that cycle was shorter).
+    Calendar dates would mix contracts near rolls (e.g. 15-Jun is Jul in one
+    year, Aug in another), which matters most on ts12 around the RVP months.
+
+    beats = number of past years the current move exceeds. Mean reversion:
+    short if beats >= short_min, long if beats <= long_max, else flat.
+    Needs all `years` past values. signal_value = beats (0..years).
+    """
+    out = base.copy()
+    out["_chg"] = out.groupby("mseries")["value"].diff(lookback)
+    # trading days left before the held matkey changes (0 = last day held)
+    block = (out["matkey"] != out.groupby("mseries")["matkey"].shift()).cumsum()
+    out["_dtr"] = out.groupby(block).cumcount(ascending=False)
+
+    history = (
+        out.loc[out["_chg"].notna(), ["mseries", "matkey", "_dtr", "_chg"]]
+        .rename(columns={"_chg": "_past"})
+        .sort_values("_dtr")
+    )
+    month = out["matkey"].str[:2]
+    year = out["matkey"].str[2:].astype(int)
+
+    beats = pd.Series(0.0, index=out.index)
+    complete = pd.Series(True, index=out.index)
+    for k in range(1, years + 1):
+        probe = pd.DataFrame({
+            "mseries": out["mseries"],
+            "matkey": month + (year - k).astype(str),
+            "_dtr": out["_dtr"],
+        }).reset_index().sort_values("_dtr")
+        matched = pd.merge_asof(
+            probe, history, on="_dtr", by=["mseries", "matkey"], direction="nearest"
+        ).set_index("index").reindex(out.index)
+        past = matched["_past"]
+        complete &= past.notna()
+        beats += (out["_chg"] > past).astype(float)
+
+    valid = complete & out["_chg"].notna()
+    signal = pd.Series(0, index=out.index)
+    signal[valid & (beats >= short_min)] = -1
+    signal[valid & (beats <= long_max)] = 1
+    return base.assign(signal_value=beats.where(valid), signal=signal)
+
+
 def _layer(ticker: str, source: str, layer: str, dataset: str, base: pd.DataFrame) -> pd.Series:
     """Indicator values aligned to base rows on (_date, mseries)."""
     data = load_px(ticker, source, layer, dataset)[["_date", "mseries", "value"]]
@@ -299,6 +356,14 @@ def _build_indicator(ticker: str, source: str, params: dict) -> pd.DataFrame:
             float(p["lower"]),
             float(p["upper"]),
         )
+    elif rule == "seasonal_rank":
+        out = signal_seasonal_rank(
+            base,
+            int(p["lookback"]),
+            int(p["years"]),
+            int(p["short_min"]),
+            int(p["long_max"]),
+        )
     else:
         raise ValueError(f"Unknown signal rule '{rule}'.")
 
@@ -312,6 +377,7 @@ SIGNAL_BUILDERS = {
     "tf": _build_indicator,
     "mom": _build_indicator,
     "mr": _build_indicator,
+    "seas": _build_indicator,
 }
 
 

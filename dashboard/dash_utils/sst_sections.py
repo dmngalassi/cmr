@@ -206,6 +206,8 @@ def _signal_levels(p: dict) -> list:
         return [p["threshold"], -p["threshold"]]
     if p.get("lower") is not None and p.get("upper") is not None:   # mr rsi_band
         return [p["lower"], p["upper"]]
+    if p.get("short_min") is not None:                    # seas seasonal_rank (beats)
+        return [p["long_max"], p["short_min"]]
     if p.get("signal") in ("sma_cross", "px_sma", "tsmom", "macd_cross"):
         return [0]                                        # sign of the value
     return []

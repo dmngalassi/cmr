@@ -1,6 +1,6 @@
 # CMR trading strategies
 
-Status: **DRAFT v0.5 (16-12-2026)**: r2v OOS revealed (see 2.1); tf / mom / mr reviewed and sma_20_50, macd_hist revealed (2.3).
+Status: **DRAFT v0.7 (16-12-2026)**: full re-run with revised costs (crack 0.01) + cost filter (1.3b); IS tables in section 2 overwritten. OOS re-revealed for all sets after the re-run: candidate verdicts identical to the first reveal.
 Rules that apply everywhere: `.claude/rules/trading.md` (radj for changes, fixed for levels, join on `matkey`).
 
 ---
@@ -56,7 +56,27 @@ data/sst/<source>/_reports/<strategy>/<param_set>/report.parquet
 - Signal at settle t → entry at settle t+1 → first PnL = radj Δ(t+1 → t+2).
 - Daily PnL = lots × radj Δ × contract_size.
 - Exits checked on **settles only** (no intraday data): if a settle breaches a level, exit at that settle. Gaps through stops are kept (realistic, worse than the level).
-- Costs: 1 tick per leg per side on entry/exit (CL 0.01 USD/bbl = $10, RB/HO 0.0001 USD/gal = $4.20 per lot; cracks pay both legs = $14.20; ts12 = 2× outright) Positions never carry through a roll (see 1.4), so roll costs are simply the exit + re-entry costs.
+- Costs (`strategies.yaml` → `cost_per_side`, × `legs_per_dataset`): 1 tick per side per leg. CL 0.01 USD/bbl = $10/lot, RB/HO 0.0001 USD/gal = $4.20/lot. Cracks (HO_CL, RB_CL) = **0.01 USD/bbl = $10/lot**, as the CME crack spread futures trade as one instrument (1,000 bbl, tick 0.01). ts12 pays both legs (legs = 2). Round trip = 2 × side cost; with `roll_mode: same_day` each calendar roll costs another round trip (column `rolls` in trades).
+
+### 1.3b Cost filter (`max_cost_pct_var`)
+Cost as % of risk decides whether an edge can survive. Break-even hit rate ≈ 50% + cost%VaR/3 (fast exits), 50% + cost%VaR/6 (swing).
+- Rule (global, all strategies and exits): **block an entry if round-trip cost / VaR_eff > `max_cost_pct_var` = 5%** (VaR_eff = floored VaR60 used for sizing). Signal stays; the engine skips the entry and counts the blocked days (console print).
+- Global, not exit-dependent: a 5% tax is already +1.7pp (fast) / +0.8pp (swing) of hit rate needed; simple and one less parameter to tune.
+- Example: CL ts12, VaR 0.09 → 2 × 0.02 / 0.09 = 44% → blocked. CL outright, VaR 2.00 → 0.02 / 2.00 = 1% → trades.
+- Report metric `cost_pct_var` = mean(trade cost / (entry VaR × lots × size)), includes roll costs, so it can sit above 5% for trades that roll.
+
+Median entry cost % VaR60 (M1, 2015–Apr-24):
+
+| Instrument | outright | ts12 |
+|---|---|---|
+| CL | 1.0% | 44% |
+| HO | 0.4% | 13% |
+| RB | 0.3% | 5.7% |
+| HO_CL | 2.0% | ~26% |
+| RB_CL | 1.5% | ~13% |
+
+→ ts12 trades only in vol spikes (e.g. CL ts12 rsi IS: 342 entry days blocked, 2 trades left, both Apr-2020). Outright is unaffected.
+- Bias note: the 5% level was chosen after seeing ts12 losses. It does not help the outright survivors, but **no ts12 set is promoted on the strength of the filter alone**.
 
 ### 1.4 Exits
 Evaluated daily at settle t in this order: **SL → TP → MAXHOLD → ROLL → FLIP (if enabled)**.
@@ -108,7 +128,7 @@ python -m backtest.report                                  # all param sets, IS 
 run_report("r2v", "fast10_p80", group_by=["season"])       # extra dims: year, season, matkey
 run_report("r2v", "fast10_p80", reveal_oos=True)           # IS + OOS + ALL, writes oos_revealed.yaml -> frozen
 ```
-Output `data/sst/<source>/_reports/<strategy>/<param_set>/report.parquet`, one row per group. Metrics: net_pnl · sharpe (all days, √252) · max_dd · pct_in_mkt · n_trades · hit_rate · avg_trade · avg_days_held · avg_risk_usd (entry VaR × lots × size) · **net_R** (net PnL / avg risk per trade, comparable across budgets and caps) · pct_capped.
+Output `data/sst/<source>/_reports/<strategy>/<param_set>/report.parquet`, one row per group. Metrics: net_pnl · sharpe (all days, √252) · max_dd · pct_in_mkt · n_trades · hit_rate · avg_trade · avg_days_held · avg_risk_usd (entry VaR × lots × size) · cost_pct_var · **net_R** (net PnL / avg risk per trade, comparable across budgets and caps) · pct_capped.
 
 ### 1.8 Tuning workflow (IS/OOS discipline)
 1. **Tune on IS only**: compare param sets on IS metrics. Never look at OOS while tuning (it would become in-sample).
@@ -140,25 +160,26 @@ Template per strategy: thesis · instrument · signal · layers · params · exi
   - Sandbox check on real HO_CL IS (15-12-2026): ts12 r2v is much wider than outright (std ≈ 2.5, range −12…+23), so fixed ±1 fires often on spreads; floor never bound (median VaR 0.105); **250-lot cap bound on ~97% of ts12 trades** (~$26k risk vs $100k budget).
 - **IS finding (CL 2015–2021):** median r2v −0.10; contango dominates (2015, 2016, 2020), backwardation in 2018 and 2021, so carry rules are short-biased on this sample. Check PnL isn't just 2015/2020 (a directional bet wearing a carry label).
 - **IS review (15-12-2026, before OOS reveal; IS 2015–2021 only, R = net PnL / entry risk):**
-  - **IS Sharpe / net_R by param set × ticker** (`python -m backtest.report`, 15-12-2026; – = not run on that ticker or 0 trades (HO fixed ±1)):
+  - **IS Sharpe / net_R by param set × ticker** (re-run 16-12-2026 with cost filter; – = not run on that ticker or 0 trades (HO fixed ±1); "0 tr" = all entries blocked by the cost filter; (n tr) = fewer than 15 trades):
 
     | param_set | CL | HO | HO_CL | RB | RB_CL |
     |---|---|---|---|---|---|
-    | fast10 | −0.40 / −6.0 | – | 0.05 / 1.4 | −0.15 / −4.8 | −0.02 / −0.8 |
-    | swing | −0.45 / −8.0 | – | 0.15 / 5.7 | −0.19 / −7.1 | 0.16 / 8.5 |
-    | **fast10_p80** | **0.57 / 28.0** | **0.37 / 16.7** | −0.08 / −4.0 | – | – |
-    | **swing_p80** | **0.77 / 43.1** | **0.28 / 14.9** | −0.24 / −13.5 | – | – |
-    | fast10_p80_bo | – | – | – | 0.31 / 10.2 | −0.07 / −2.8 |
-    | swing_p80_bo | – | – | – | −0.29 / −11.4 | 0.10 / 4.5 |
-    | fast10_ts12 | −0.71 / −55.5 | −0.50 / −35.8 | −0.94 / −62.3 | −0.02 / −1.6 | −0.47 / −33.9 |
-    | swing_ts12 | −0.31 / −25.6 | −0.43 / −34.8 | −0.20 / −15.0 | 0.13 / 11.2 | 0.06 / 5.0 |
-    | fast10_p80_ts12 | −0.64 / −43.8 | −0.66 / −46.7 | −0.62 / −36.0 | – | – |
-    | swing_p80_ts12 | −0.29 / −20.2 | −0.56 / −43.0 | −0.01 / −0.9 | – | – |
-    | fast10_p80_bo_ts12 | – | – | – | 0.17 / 5.0 | −0.19 / −6.0 |
-    | swing_p80_bo_ts12 | – | – | – | 0.19 / 7.3 | 0.07 / 3.3 |
+    | fast10 | −0.40 / −6.0 | – | 0.09 / 2.5 | −0.15 / −4.8 | 0.01 / 0.5 |
+    | swing | −0.45 / −8.0 | – | 0.14 / 4.7 | −0.19 / −7.1 | 0.17 / 9.1 |
+    | **fast10_p80** | **0.57 / 28.0** | **0.37 / 16.7** | 0.04 / 1.7 | – | – |
+    | **swing_p80** | **0.77 / 43.1** | **0.28 / 14.9** | −0.15 / −8.1 | – | – |
+    | fast10_p80_bo | – | – | – | 0.31 / 10.2 | −0.05 / −1.9 |
+    | swing_p80_bo | – | – | – | −0.29 / −11.4 | 0.11 / 4.9 |
+    | fast10_ts12 | 0 tr | 0 tr | 0 tr | −0.30 / −3.2 (9 tr) | 0 tr |
+    | swing_ts12 | 0 tr | 0 tr | 0 tr | −0.42 / −4.5 (6 tr) | 0 tr |
+    | fast10_p80_ts12 | 0 tr | 0 tr | 0 tr | – | – |
+    | swing_p80_ts12 | 0 tr | 0 tr | 0 tr | – | – |
+    | fast10_p80_bo_ts12 | – | – | – | −0.42 / −1.1 (1 tr) | 0 tr |
+    | swing_p80_bo_ts12 | – | – | – | −0.32 / −1.1 (1 tr) | 0 tr |
 
+  - **Cost change impact:** CL/HO/RB outright identical to the previous run (cost 0.3–1% of VaR, filter never binds). Cracks move by ≤ 0.12 Sharpe (cheaper cost, a few low-VaR entries blocked). ts12 is no longer tradable: 0 trades on CL/HO/HO_CL/RB_CL, a handful on RB. Previous ts12 losses (−20 … −62R) were mostly a cost artefact of 2 legs × 1 tick on a small spread VaR.
   - **Multiple testing:** ~40 set × ticker combos; null Sharpe SE ≈ 0.38 over 7y, so best-of-40 by luck ≈ 0.8. CL swing_p80 (0.77) is not significant on its own; only consistency + OOS can argue otherwise.
-  - **Weak on IS, not candidates (tested 15-12-2026):** all `*_ts12` on CL/HO/HO_CL (−0.3 … −0.9 Sharpe, −20R … −62R); fixed ±1 `fast10`/`swing` (CL negative, too few trades); RB/RB_CL `*_bo` and `*_bo_ts12` (fast vs swing disagree, e.g. RB bo +0.31 vs −0.29 → noise); HO_CL p80 (negative on both profiles). Kept in yaml for the record, not revealed. ts12 mean reversion (flipping the sign) logged as hypothesis only, not a strategy (would be data-mining).
+  - **Weak on IS, not candidates (tested 15-12-2026, confirmed on re-run):** all `*_ts12` (untradable at our cost: blocked by the filter); fixed ±1 `fast10`/`swing` (CL negative, too few trades); RB/RB_CL `*_bo` and `*_bo_ts12` (fast vs swing disagree, e.g. RB bo +0.31 vs −0.29 → noise); HO_CL p80 (negative on both profiles). Kept in yaml for the record, not revealed. ts12 mean reversion (flipping the sign) logged as hypothesis only, not a strategy (would be data-mining).
   - **Candidates:** `swing_p80`, `fast10_p80` on CL and HO outright. 2015 = 0 trades (252d warm-up). CL profit from 2018, 2020, 2021; HO more spread out but 2018/2020 negative. fast and swing win/lose in the same years → one signal, not two confirmations.
   - **By side (sum R):**
 
@@ -174,11 +195,11 @@ Template per strategy: thesis · instrument · signal · layers · params · exi
   - **Re-entries:** most R comes from re-entries, but a re-entry after a ROLL exit is the same position rolled (1 day flat, costs ×2). R of re-entries after ROLL: CL swing +14.2, HO swing −0.5, CL fast −6.3 → regime persistence pays on CL only. Shorts exiting on ROLL lose in all 4 sets (still underwater at cycle end).
   - **Holding:** no trade survives the roll of its contract out of M2 → max ~1 roll cycle (max days_held 23 CL swing, 22 HO swing, 10 fast).
   - **Lot cap never bound** (0% capped) on outright.
-  - **Carry vs beta:** both present and share one cause (tight inventories → backwardation and rising prices). Hypothesis: outright PnL is mostly beta selected by curve regime, little pure roll yield, because the beta-reduced ts12 version loses and outright PnL is top-trade driven. Treat as a directional curve-regime trade; size/stress like trend-following.
+  - **Carry vs beta:** both present and share one cause (tight inventories → backwardation and rising prices). Hypothesis: outright PnL is mostly beta selected by curve regime, little pure roll yield, because outright PnL is top-trade driven. (The old argument "the beta-reduced ts12 version loses" no longer holds: ts12 losses were mostly costs, and ts12 can't be tested at our cost → carry vs beta stays open; use the per-trade roll-down decomposition below.) Treat as a directional curve-regime trade; size/stress like trend-following.
   - **trend_p80 IS (15-12-2026):** CL net_R +41.5 (swing_p80 +43.1, fast10_p80 +28.0); HO +12.2 (swing +14.9, fast +16.7). Same winning/losing years (CL 2018/20/21; HO 2018 −6.1R on 25 trades of 2.7 days avg = whipsaw on flips). **No improvement → not a candidate**, not revealed. Useful result: CL is positive on all 3 exit profiles (+28 / +43 / +41R), so the edge sits in the entry signal, not in the exit tuning.
   - **Expectation for OOS (2022–Apr-24):** CL swing_p80 most likely to hold; HO likely to fail. 2022 (extreme backwardation, vol spike, Mar-22 reversal) is the stress test.
   - **Hypotheses, not tested (no tuning before reveal):** (1) `trend` profile (no TP, exit on flip) may suit the regime nature better; (2) same-day roll (`roll_mode: reenter_same_day`) to remove the 1-day flat gap; (3) roll-down vs beta decomposition per trade: expected roll-down ≈ (M1−M2) at entry × days_held / days to roll, rest = beta.
-- **OOS verdict (revealed 15-12-2026, 2022 – Apr-24; sets now frozen).** Rule fixed before reveal: OOS net_R > 0 and OOS Sharpe ≥ ½ IS.
+- **OOS verdict (revealed 15-12-2026, 2022 – Apr-24; sets now frozen; re-revealed 16-12-2026 after the cost re-run: identical numbers).** Rule fixed before reveal: OOS net_R > 0 and OOS Sharpe ≥ ½ IS.
 
     | set × ticker | IS Sharpe / net_R | OOS Sharpe / net_R | bar | result |
     |---|---|---|---|---|
@@ -191,20 +212,34 @@ Template per strategy: thesis · instrument · signal · layers · params · exi
   - **OOS PnL is one episode:** 2022 Q1 (invasion squeeze, extreme backwardation, long side) = CL fast +17.6R, HO fast +22.9R, HO swing +26.5R of the OOS total. Outside Q1-22 all four are flat to slightly negative (2023 −0.4 … −4.0R). Shorts ≈ 0 OOS (no glut episode). Same pattern as IS (2018, 2020, 2021).
   - **What r2v p80 really is:** an episodic regime-capture trade (long in squeezes, short in gluts) with a small bleed in between; positive skew, trend-like. Not a steady carry harvest. Sizing/expectations must reflect long flat periods.
   - **Status after OOS:** CL fast10_p80, HO fast10_p80, HO swing_p80 → not rejected; candidates for live paper tracking (live data from Nov-26). CL swing_p80 → failed the rule; kept for reference. No promotion from curiosity reveals of other sets.
+- **ts12 after the cost filter (OOS, curiosity):** 0–9 IS trades but 24–54 OOS trades on HO (2022 vol lifts spread VaR, so cost drops below 5%). Results mixed to negative (HO fast10_p80_ts12 +3.4R, swing_ts12 −13.4R, swing_p80_ts12 −7.0R). The filter lets ts12 trade only in high-vol regimes, and those trades don't show an edge either.
 - **Risks:** curve can flip fast (2020 contango, 2022 squeeze); threshold ±1 to be checked against the r2v distribution.
 - **Extension (later):** curve-carry ranking: each day hold the x with the highest |r2v|.
 - **Status:** IS reviewed 15-12-2026; OOS revealed 15-12-2026: CL fast10_p80, HO fast10_p80, HO swing_p80 pass; CL swing_p80 fails. Next: live paper tracking.
 
 ### 2.2 Seasonal mean reversion (`seas`)
 - **Thesis:** when a window's move is extreme vs the same window in past years, the seasonal is over/under-priced and tends to revert.
-- **Instrument:** M1 outright and ts12 for the 5 tickers (radj).
-- **Signal:** trailing 10-day radj change ending t vs the same calendar window in each of the previous 5 years.
-  - Short if current beats **≥ 4 of 5** past years (too strong); long if it beats **≤ 1 of 5** (too weak). Variant to test: beats all 5 / none.
-  - 2020 inside the 5-year window: test with and without.
-- **Layers:** radj (changes).
-- **Exit profile:** `fast` (max hold 10d).
-- **Risks:** 5-year sample → coarse percentiles; regime breaks (2020, 2022).
-- **Status:** spec agreed; open: ≥4/5 vs 5/5 (test both).
+- **Data constraint (16-12-2026):** EIA layers start 2015. `raw.parquet` goes back further (CL 1985, HO 1994, RB 2005) but pre-2015 is a different market: WTI under the export ban (lifted Dec-2015, Cushing glut, big Brent discount) and HO = heating oil until May-2013. Decision: no pre-2015 data → **4-year lookback, first signal Jan-2019, IS = 2019–2021 (3 years)**, OOS 2022–Apr-24 as usual.
+- **Signal (`seasonal_rank`, contract-aligned):** Δ10 = radj(t) − radj(10 trading days earlier). For t holding delivery month m of year Y with d trading days left before its roll, the past move for year Y−k (k = 1..4) is Δ10 on the day the same mseries held month m of Y−k with d days to roll (nearest d if that cycle was shorter). beats = years the current move exceeds. Mean reversion: short if beats ≥ `short_min`, long if beats ≤ `long_max`, else flat.
+  - **Why not calendar dates:** the radj roll date moves by a few days each year (3 weekdays before LTD), so the same calendar date can be a different contract or point in the roll cycle. Example CL 15-Jun: M1 = Jul in 2020/2019 but already Aug in 2018/2017 (Jul-18 LTD 20-Jun vs Jul-20 22-Jun). Aligned 2018 reference = 13-Jun-2018 (Jul-18, 1 day to roll, Δ10 −1.57) vs calendar 15-Jun-2018 (Aug-18 roll day, Δ10 −0.75). Minor on outright, material on ts12 around the RVP months (Mar/Apr vs Apr/May are different spreads).
+- **Param sets (both fixed before any run):** `seas_10d_3of4` (short ≥3/4, long ≤1/4; owner's choice) and `seas_10d_4of4` (short 4/4, long 0/4; strict extreme), each on outright and ts12 (`_ts12`) for CL, HO, RB, HO_CL, RB_CL → 20 combos. Exit `fast`, `roll_mode: same_day`.
+- **Flag raised:** under no seasonality, ≥3/4 fires by luck 5/16 ≈ 31% per side (in market ~62% of days) → close to noise trading; 4/4 ≈ 6% per side. Sandbox CL: beats distribution is fat at the extremes (beats = 4 on ~25% of days) because moves are autocorrelated and vol regimes differ across years.
+- **Risks:** 3 IS years incl. 2020 (Sharpe SE ≈ 0.6); 4-year sample → coarse ranks; regime breaks.
+- **IS results (2019–21, Sharpe / net_R; re-run 16-12-2026 with cost filter; (n tr) = fewer than 30 trades):**
+
+    | set | CL | HO | HO_CL | RB | RB_CL |
+    |---|---|---|---|---|---|
+    | seas_10d_3of4 | −0.09 / −4.2 | −0.68 / −30.9 | −0.14 / −6.2 | −0.38 / −18.0 | −0.62 / −32.4 |
+    | seas_10d_3of4_ts12 | −0.16 / −1.6 (8 tr) | 0.15 / 1.2 (8 tr) | −0.80 / −5.1 (8 tr) | −0.35 / −10.5 (25 tr) | 0 tr |
+    | seas_10d_4of4 | 0.21 / 8.2 | −0.57 / −21.1 | −0.58 / −20.8 | −0.51 / −19.3 | −0.31 / −14.0 |
+    | seas_10d_4of4_ts12 | −0.16 / −1.6 (7 tr) | 0.53 / 4.1 (8 tr) | −0.85 / −5.4 (7 tr) | −0.20 / −5.6 (19 tr) | 0 tr |
+
+  - **Verdict: rejected on IS.** Outright: 9/10 negative; the only positive is CL 4/4, the control with the weakest seasonality. ts12: 7–25 trades per combo after the cost filter → not testable; HO ts12 positives (0.15 / 0.53 on 8 trades) are noise and can't be promoted via the filter (rule 1.3b). Extreme moves vs past years tend to continue, not revert, consistent with tf/macd (moves persist).
+  - **Caveat:** 3 IS years incl. 2020 (worst possible regime for fading extremes).
+  - **Hypothesis only (not a strategy):** "seasonal momentum" (go with the extreme move). Flipping now would be data-mining; needs pre-registration and ideally live data.
+  - **ts12 (old run −40 … −137R)** was a cost artefact; with the filter most entries are blocked. ts12 cost kept at 2 legs/side (owner's decision 16-12-2026).
+  - **OOS (curiosity, 16-12-2026, pre-cost-change run, no promotion):** 7/20 positive, no pattern. Outright gasoline side mildly positive (RB 0.37 / 0.19, RB_CL 0.19 / 0.99, HO_CL 3of4 0.27); CL, HO and all ts12 except RB 3of4 negative (ts12 −0.4 … −2.3). Mixed signs across thresholds and datasets = noise; RB_CL 4of4 0.99 would be cherry-picking. Verdict stands: seasonal mean reversion rejected.
+- **Status:** rejected on IS 16-12-2026; OOS revealed for curiosity.
 
 ### 2.3 Indicator strategies: `tf` (trend), `mom` (momentum), `mr` (mean reversion)
 Added 16-12-2026. All on **radj M1**, textbook parameters fixed a priori (not tuned), `roll_mode: same_day`. Tickers/datasets chosen from economics, not results (26 combos).
@@ -221,24 +256,25 @@ Added 16-12-2026. All on **radj M1**, textbook parameters fixed a priori (not tu
 
 - **Why these markets:** trend from slow physical adjustment (flat price and cracks); fast momentum from flows (CTAs trade flat price, not cracks); mean reversion needs a restoring force (refinery run cuts/increases bound cracks, storage cost bounds time spreads). CL outright in `mr` is a counter-test: if trend works on CL, RSI-contrarian should lose there.
 - **No look-ahead:** additive back-adjustment shifts all points up to t by the same constant, so differences, crosses, RSI and MACD at t only use data up to t.
-- **Known caveats:** RB_CL `mr` may lose for a seasonal reason (spring crack build-up), not because mean reversion fails; MACD/SMA files are rounded to 3 dp (coarse for RB/HO in USD/gal); ts12 costs use 2 legs per side (conservative: listed spreads trade as one instrument).
+- **Known caveats:** RB_CL `mr` may lose for a seasonal reason (spring crack build-up), not because mean reversion fails; MACD/SMA files are rounded to 3 dp (coarse for RB/HO in USD/gal); ts12 costs use 2 legs per side (owner's decision); with the 5% cost filter ts12 barely trades (1.3b).
 - **Excluded for now:** ts12 for tf/mom (only if outright tf works), mom on cracks, breakout (`brk20`, overlaps roc20_z/px_sma50), parameter grids.
-- **IS results (16-12-2026, Sharpe / net_R):**
+- **IS results (re-run 16-12-2026 with cost filter, Sharpe / net_R):**
 
     | set | CL | HO | RB | HO_CL | RB_CL |
     |---|---|---|---|---|---|
-    | tf sma_20_50 | 0.22 / 16 | 0.41 / 29 | 0.32 / 23 | −0.63 / −45 | −0.67 / −51 |
-    | tf px_sma50 | 0.14 / 12 | 0.72 / 52 | 0.07 / 5 | −0.33 / −23 | −0.53 / −45 |
-    | tf tsmom_60 | 0.08 / 6 | 0.25 / 19 | 0.10 / 8 | −0.63 / −44 | −0.35 / −30 |
+    | tf sma_20_50 | 0.22 / 16 | 0.41 / 29 | 0.32 / 23 | −0.61 / −44 | −0.66 / −50 |
+    | tf px_sma50 | 0.14 / 12 | 0.72 / 52 | 0.07 / 5 | −0.31 / −22 | −0.51 / −44 |
+    | tf tsmom_60 | 0.08 / 6 | 0.25 / 19 | 0.10 / 8 | −0.60 / −42 | −0.34 / −28 |
     | mom macd_hist | 0.34 / 15 | 0.39 / 17 | 0.17 / 8 | – | – |
     | mom roc20_z | −0.11 / −4 | 0.24 / 8 | 0.64 / 21 | – | – |
-    | mr rsi_30_70 | 0.18 / 6 (control) | – | – | −0.38 / −14 | 0.21 / 7 |
-    | mr rsi_30_70_ts12 | −1.64 / −107 | −0.19 / −10 | – | – | – |
+    | mr rsi_30_70 | 0.18 / 6 (control) | – | – | −0.50 / −18 | 0.22 / 7 |
+    | mr rsi_30_70_ts12 | −0.08 / −0.7 (2 tr) | 0.66 / 3.3 (2 tr) | – | – | – |
 
+  - **Cost change impact:** flat-price sets identical. Crack tf sets ~0.02 Sharpe better (cheaper cost). mr HO_CL worse (−0.38 → −0.50): the filter blocks entries when crack VaR is low (cost > 5%), which changes the trade path; not investigated, set was already rejected. rsi ts12: 2 trades each (CL both Apr-20 vol spike), untestable; HO 0.66 not promotable (1.3b).
   - **Trend works on flat price, fails on cracks:** 9/9 flat-price tf combos positive, 6/6 crack combos negative. Consistent with economics: refinery run changes pull cracks back, they don't trend.
-  - **mr did not confirm "cracks mean-revert":** HO_CL −0.38, RB_CL +0.21 (mixed). tf failing on cracks ≠ RSI working; flipping tf on cracks would be data-mining.
+  - **mr did not confirm "cracks mean-revert":** HO_CL −0.50, RB_CL +0.22 (mixed). tf failing on cracks ≠ RSI working; flipping tf on cracks would be data-mining.
   - **HO px_sma50 0.72** sits on the luck bar (~0.7 for 26 combos) with CL/RB siblings near 0 → not trusted alone.
-  - **CL ts12 RSI −107R:** costs (2 legs/side on small spread VaR) + a few Mar-20 blow-ups (one −12R trade). Open question: ts12 cost assumption (listed spreads trade as one instrument at 1 tick) — also affects r2v ts12.
+  - **CL ts12 RSI (old run −107R):** mostly costs (44% of VaR per round trip). Resolved by the cost filter (1.3b): now 2 trades.
   - **Candidates (consistent, not highest):** `tf/sma_20_50` and `mom/macd_hist` on CL/HO/RB. CL/HO/RB trend together, so 3/3 ≠ 3 independent confirmations.
   - **IS deep-dive (sum R by entry year):**
 
@@ -256,7 +292,7 @@ Added 16-12-2026. All on **radj M1**, textbook parameters fixed a priori (not tu
     - **Portfolio note:** sma_20_50 and r2v earn in the same episodes (2015 crash, 2020) → one regime-break bet expressed twice, little diversification.
   - **Pre-reveal prediction (on record):** sma_20_50 passes OOS thanks to 2022 trends (same one-episode caveat as r2v); macd_hist fails. Same rule: OOS net_R > 0 and Sharpe ≥ ½ IS. Bars: sma CL 0.11, HO 0.21, RB 0.16; macd CL 0.17, HO 0.20, RB 0.09.
   - **Not revealed (weak on IS):** px_sma50, tsmom_60, roc20_z, all crack tf sets, rsi_30_70, rsi_30_70_ts12.
-- **OOS verdict (revealed 16-12-2026, 2022 – Apr-24; sets frozen).** Rule: OOS net_R > 0 and Sharpe ≥ ½ IS.
+- **OOS verdict (revealed 16-12-2026, 2022 – Apr-24; sets frozen; re-revealed 16-12-2026 after the cost re-run: identical numbers).** Rule: OOS net_R > 0 and Sharpe ≥ ½ IS.
 
     | set × ticker | IS Sharpe / net_R | OOS Sharpe / net_R | bar | result |
     |---|---|---|---|---|
@@ -271,7 +307,9 @@ Added 16-12-2026. All on **radj M1**, textbook parameters fixed a priori (not tu
   - **sma_20_50 = again the Q1-22 episode:** HO one trade +31.5R (ex-top3 −19.6R), CL ex-top3 −7.7R; Q1-22 = CL +7.9, HO +31.5, RB +11.9, the rest mostly negative. Shorts lose OOS on all three. Same regime-break bet as r2v.
   - **macd_hist CL/HO = the only result so far NOT driven by Q1-22:** OOS Sharpe ≈ IS (0.34/0.34, 0.39/0.40); Q1-22 negative on CL (−4.6R) and HO (−2.4R), gains spread over 2022Q2–2023Q3; both sides positive. Small in size (≈ +5…6R over 2.3y), hit 50% OOS → modest, but the one candidate that could diversify r2v/sma.
   - **RB fails both** (and was the weakest IS on macd). Hypothesis (untested): RB M1 carries the summer/winter grade regime, which breaks indicator signals around the RVP switch.
-  - **Curiosity side-effect (rejected sets, no promotion):** sma_20_50 on cracks, negative IS (−0.63 / −0.67), was strongly positive OOS (HO_CL +0.62 / +45.8R, RB_CL +0.52 / +16.2R): the 2022 refining shortage was a crack super-trend. "Cracks don't trend" holds 2015–21 but not in a refining-capacity shock → regime-dependent; logged as hypothesis only.
+  - **Curiosity side-effect (pre-cost-change run, rejected sets, no promotion):** sma_20_50 on cracks, negative IS (−0.63 / −0.67), was strongly positive OOS (HO_CL +0.62 / +45.8R, RB_CL +0.52 / +16.2R): the 2022 refining shortage was a crack super-trend. "Cracks don't trend" holds 2015–21 but not in a refining-capacity shock → regime-dependent; logged as hypothesis only.
+  - **Full curiosity reveal (re-run 16-12-2026, no promotion):** every tf set is positive OOS on every ticker except CL px_sma50 (0.02) and RB sma (−0.02): tsmom_60 0.34–0.67 on all 5, px_sma50 HO 0.67 (IS 0.72, the one IS result on the luck bar that held). 2022–23 was a trend regime for flat price **and** cracks, so trend passing broadly is the regime, not 13 independent confirmations. Hypothesis to pre-register (not promoted): a trend basket (sma/px_sma/tsmom) on HO as a candidate for live tracking.
+  - **ts12 OOS:** mr rsi_30_70_ts12 HO 2 IS trades → 23 OOS trades, −1.25 / −32R; seas ts12 HO −21 / −34R. In high-vol regimes the filter opens and ts12 mean reversion loses.
   - **Status after OOS:** sma_20_50 CL/HO and macd_hist CL/HO → not rejected, candidates for live paper tracking with r2v survivors. macd_hist is the diversifier; sma_20_50 overlaps r2v.
 - **Discussion notes:** "momentum" in the first draft was really trend; desk distinction used here: trend = direction, slow, always in; momentum = speed/acceleration, fast, only strong moves. tsmom rationale: slow physical adjustment, slow information diffusion/herding, CTA flows (Moskowitz–Ooi–Pedersen 2012). `brk20` dropped (overlaps roc20_z/px_sma50), RSI added as the mean-reversion counter-test.
 - **Status:** OOS revealed 16-12-2026: sma_20_50 and macd_hist pass on CL/HO, fail on RB. Next: live paper tracking.

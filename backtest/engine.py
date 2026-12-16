@@ -10,6 +10,8 @@ Per day, for an open position:
 Sizing: lots = min(floor(budget / (VaR_eff * contract_size)), max_lots), fixed
 at entry, with VaR_eff = max(VaR60_{t-1}, var_floor). TP/SL use VaR_eff too.
 Costs: cost_per_side * legs * contract_size * lots, on entry and on exit.
+Cost filter: an entry is skipped when 2 * cost_per_side * legs / VaR_eff >
+global max_cost_pct_var (round-trip cost as a share of the 1-day risk).
 No entry on the same day as an exit; re-entry from the next settle.
 Roll (param_set roll_mode, default "exit"):
     "exit"     -> the trade closes when the held matkey changes (ROLL), re-entry
@@ -78,12 +80,12 @@ TRADE_COLUMNS = [
 ]
 
 
-def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
+def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int]:
     """Run the day-by-day state machine on one (ticker, dataset, mseries).
 
     series: sorted by _date with columns
         _date, matkey, value (radj), var, signal, signal_value
-    Returns (daily_rows, trade_rows) as lists of dicts.
+    Returns (daily_rows, trade_rows, blocked_entry_days).
     """
     g = params["global"]
     ex = params["exit"]
@@ -95,11 +97,12 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
         if isinstance(budget_cfg, dict)
         else budget_cfg
     )
-    cost_per_lot = (
+    cost_per_side_px = (
         float(g["cost_per_side"][ticker])
         * int(g["legs_per_dataset"][params["params"]["dataset"]])
-        * size
-    )
+    )                                            # price units, all legs
+    cost_per_lot = cost_per_side_px * size
+    max_cost = g.get("max_cost_pct_var")        # None = filter off
     sl, tp = ex["sl_var"], ex["tp_var"]
     floor_var = var_floor(params, ticker)
     lot_cap = max_lots(params, ticker)
@@ -110,6 +113,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
         raise ValueError(f"Unknown roll_mode '{roll_mode}' (exit | same_day).")
 
     daily, trades = [], []
+    blocked = 0                # entries skipped by the cost filter
     pos = None                 # open trade state
     last_exit_day = None       # index of the last exit
     last_exit_side = 0
@@ -167,7 +171,13 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
             floored = floor_var is not None and pd.notna(var) and var < floor_var
             if floored:
                 var = floor_var
-            if side != 0 and pd.notna(var) and var > 0:
+            too_costly = (
+                max_cost is not None and side != 0 and pd.notna(var) and var > 0
+                and 2 * cost_per_side_px / var > float(max_cost)
+            )
+            if too_costly:
+                blocked += 1
+            elif side != 0 and pd.notna(var) and var > 0:
                 lots = math.floor(budget / (var * size))
                 capped = lot_cap is not None and lots > lot_cap
                 if capped:
@@ -207,7 +217,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list]:
     if pos is not None:   # still open at the end of the data: mark-to-market
         trades.append(_close(pos, rows.iloc[-1]["_date"], "END"))
 
-    return daily, trades
+    return daily, trades, blocked
 
 
 def _close(pos: dict, exit_date, reason: str) -> dict:
@@ -272,7 +282,10 @@ def run_backtest(
             )
             series["signal"] = series["signal"].fillna(0).astype(int)
 
-            daily, trades = simulate_series(series, {**params, "_ticker": ticker})
+            daily, trades, blocked = simulate_series(series, {**params, "_ticker": ticker})
+            if blocked:
+                print(f"{ticker} {strategy}/{param_set} M{int(mseries)}: "
+                      f"{blocked} entry days blocked by the cost filter")
             for record in daily:
                 record["mseries"] = int(mseries)
             for record in trades:

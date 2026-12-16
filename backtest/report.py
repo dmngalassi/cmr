@@ -42,6 +42,7 @@ METRIC_COLUMNS = [
     "avg_risk_usd",    # mean entry_var x lots x contract_size (1-day VaR taken)
     "net_R",           # net_pnl / avg_risk_usd: PnL in units of risk taken
     "pct_capped",      # share of trades where max_lots bound
+    "cost_pct_var",    # mean trade cost / trade risk (entry_var x lots x size), rolls included
 ]
 
 
@@ -86,10 +87,12 @@ def _metrics(pnl: pd.DataFrame, trades: pd.DataFrame, size: float) -> dict:
             "avg_risk_usd": round(avg_risk, 0),
             "net_R": round(out["net_pnl"] / avg_risk, 2) if avg_risk > 0 else np.nan,
             "pct_capped": round(trades["lots_capped"].mean(), 3) if "lots_capped" in trades else np.nan,
+            "cost_pct_var": round((trades["cost"] / risk).mean(), 3),
         })
     else:
         out.update({k: np.nan for k in
-                    ("hit_rate", "avg_trade", "avg_days_held", "avg_risk_usd", "net_R", "pct_capped")})
+                    ("hit_rate", "avg_trade", "avg_days_held", "avg_risk_usd", "net_R",
+                     "pct_capped", "cost_pct_var")})
     return out
 
 
