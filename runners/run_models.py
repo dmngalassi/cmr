@@ -1,22 +1,25 @@
-"""Run market-state models (see models/MODELS.md).
+"""Run market-state models and their input data (see models/MODELS.md).
 
 Edit MODELS_TO_RUN to choose what runs, then (repo root):
     python -m runners.run_models
 From code:
     run_models("cta", tickers=["CL"])
+    run_models("cot")                       # CFTC COT fetch only
 """
 
 from time import perf_counter
 
+from fetchers.cot.fetch_cftc_cot import run_fetch_cftc_cot
 from models.cta import run_cta
 
 
 MODEL_RUNNERS = {
+    "cot": run_fetch_cftc_cot,   # data: CFTC COT (validation target for cta), tickers from config/cot.yaml
     "cta": run_cta,
 }
 
-# Models run by default.
-MODELS_TO_RUN = ["cta"]
+# Run by default, in this order.
+MODELS_TO_RUN = ["cot", "cta"]
 
 
 def run_models(

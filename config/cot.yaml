@@ -1,0 +1,18 @@
+# CFTC Commitments of Traders, Disaggregated Futures Only (see models/MODELS.md §1.4).
+# Public Socrata API, no key needed. Positions as of Tuesday close, released Friday 15:30 ET.
+
+cftc:
+  url: https://publicreporting.cftc.gov/resource/72hh-3qpy.json
+  start_date: "2010-01-01"
+  refetch_weeks: 8          # incremental runs re-request the last N weeks to log CFTC revisions
+  page_size: 50000
+  # ticker -> exchange -> CFTC contract market code (verified on the 01-03-2022 petroleum report).
+  # The clean table adds exchange TOTAL = sum over exchanges (all are 1,000 bbl / 42,000 gal contracts).
+  contracts:
+    CL:
+      NYMEX: "067651"       # WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE
+      ICE: "067411"         # CRUDE OIL, LIGHT SWEET-WTI - ICE FUTURES EUROPE
+    HO:
+      NYMEX: "022651"       # NY HARBOR ULSD - NEW YORK MERCANTILE EXCHANGE
+    RB:
+      NYMEX: "111659"       # GASOLINE RBOB - NEW YORK MERCANTILE EXCHANGE
