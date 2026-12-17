@@ -1,0 +1,465 @@
+"""Portfolio book: size and risk-manage survivor lines (config/book.yaml, STRATEGIES 2.8).
+
+Each line keeps its own direction and timing (its backtest trades). The book only decides
+how big, day by day, with the 1-day execution lag of the engine:
+
+  1. unit     line pnl/trades as backtested at $100k per-trade VaR (no engine re-run)
+  2. weights  budget_i = limit * (1/vol_i) / sum(1/vol), vol_i = std of unit daily net PnL over
+              vol_window days (incl. t); cap per line, excess redistributed (water-filling)
+  3. size     book lots = min(floor(budget at decision date / (entry_var * size)), max_lots);
+              fixed for the trade (engine rule), except trims
+  4. net      signed lots per (ticker, mseries); lines on the same contract net out
+  5. VaR      ex-ante historical simulation: net lots x last var_window radj changes,
+              VaR = -quantile(var_q); component VaR per line at the same scenario(s)
+  6. control  at close t, target = act_at * limit:
+                existing book > target -> trim, highest component VaR first, partial
+                (fewest lots that bring VaR <= target), new entries get 0 lots;
+                else new entries scaled by s = (target - V0) / (V1 - V0) if V1 > target.
+              Executed at settle t+1 (cost 1 tick per lot traded, same as engine).
+  7. pnl      book gross = book lots x radj_chg x size; costs = engine row cost x book/unit
+              lots (+ trim costs); report IS / OOS / ALL
+
+Approximation: the VaR at close t uses the positions held into t+1 plus the entries decided
+at t; exits at settle t+1 (TP/SL hit) are not known at t.
+
+Variants (config/book.yaml -> variants): same lines and rules, different sizing.
+  budget_total   sum of line budgets (per-trade VaR allowances); the VaR limit stays `limit`
+  cap            max budget per line
+  cap_from_util  0 -> cap always (budgets water-filled under the cap);
+                 > 0 -> no cap while book util < cap_from_util, cap on new entries above it
+
+Output (new files): data/sst/<source>/_book/<book>/<variant>/{weights,positions,daily,report,risk_contrib}.parquet
+Run:  python -m strategies.book                         (all variants + comparison)
+      run_book("survivors_v0", "util50"); compare_books("survivors_v0")
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+from backtest.io import DATE_FORMAT, load_px, load_strategies_config, sample_label, save_table, sst_dir
+from utils.paths import get_config_root, get_data_root
+
+COLS = {
+    "weights": ["valuedate", "line", "vol", "raw_budget", "budget", "capped"],
+    "positions": ["valuedate", "line", "ticker", "mseries", "matkey", "trade_id", "unit_lots",
+                  "book_lots", "trimmed_lots", "budget_at_entry", "gross_pnl", "cost", "net_pnl"],
+    "daily": ["valuedate", "n_lines", "n_on", "gross_pnl", "cost", "net_pnl", "cum_pnl",
+              "var95_pre", "var95_exante", "risk_util", "var95_realised", "realised_util",
+              "zone", "entry_scale", "lots_trimmed", "action", "var_breach", "sample"],
+    "report": ["book", "sample", "start", "end", "n_days", "net_pnl", "sharpe", "max_dd",
+               "hit_rate_days", "avg_util", "max_util", "pct_days_over_act", "n_trim_days",
+               "lots_trimmed", "n_var_breach", "breach_rate", "worst_day", "worst_day_pnl"],
+    "risk_contrib": ["book", "sample", "line", "net_pnl", "pnl_std", "risk_contrib", "pct_days_on"],
+}
+
+
+# ------------------------------------------------------------------ config / loading
+def load_book_config(book: str, variant: str | None = None) -> dict:
+    """Book params merged with one variant's overrides (variants: budget_total, cap, cap_from_util)."""
+    with (get_config_root() / "book.yaml").open(encoding="utf-8") as file:
+        books = yaml.safe_load(file)["books"]
+    if book not in books:
+        raise KeyError(f"config/book.yaml has no book '{book}'.")
+    cfg = {k: v for k, v in books[book].items() if k != "variants"}
+    variants = books[book].get("variants") or {}
+    if variant is not None:
+        if variant not in variants:
+            raise KeyError(f"Book '{book}' has no variant '{variant}' ({list(variants)}).")
+        cfg.update(variants[variant])
+    cfg.setdefault("budget_total", cfg["limit"])
+    cfg.setdefault("cap_from_util", 0.0)
+    return cfg
+
+
+def book_variants(book: str) -> list[str]:
+    with (get_config_root() / "book.yaml").open(encoding="utf-8") as file:
+        return list((yaml.safe_load(file)["books"][book].get("variants") or {}))
+
+
+def _dates(s: pd.Series) -> pd.Series:
+    return pd.to_datetime(s, format=DATE_FORMAT)
+
+
+def load_line(source: str, spec: dict, dataset: str) -> dict:
+    """Unit pnl rows and trades of one line (as backtested at $100k)."""
+    folder = sst_dir(source, spec["ticker"], spec["strategy"], spec["param_set"])
+    pnl = pd.read_parquet(folder / "pnl" / f"{dataset}.parquet")
+    pnl["_date"] = _dates(pnl["valuedate"])
+    pnl = pnl.sort_values("_date").reset_index(drop=True)
+    trades = pd.read_parquet(folder / "trades" / f"{dataset}.parquet")
+    trades["_entry"] = _dates(trades["entry_date"])
+    trades["_exit"] = _dates(trades["exit_date"])
+    trades = trades.sort_values("_entry").reset_index(drop=True)
+
+    cal = pnl["_date"]
+    loc = cal.searchsorted(trades["_entry"]) - 1                 # settle before entry = decision
+    trades["_decision"] = cal.iloc[np.clip(loc, 0, len(cal) - 1)].to_numpy()
+    trades.loc[loc < 0, "_decision"] = pd.NaT
+
+    # row -> trade: entry cost on entry_date row, gross on (entry, exit], exit cost on exit row
+    tid = np.full(len(pnl), -1)
+    for i, tr in trades.iterrows():
+        tid[((pnl["_date"] >= tr["_entry"]) & (pnl["_date"] <= tr["_exit"])).to_numpy()] = i
+    pnl["_tid"] = tid
+    name = f"{spec['ticker']} {spec['strategy']}/{spec['param_set']}"
+    return {**spec, "line": name, "pnl": pnl, "trades": trades,
+            "mseries": int(pnl["mseries"].iloc[0])}
+
+
+# ------------------------------------------------------------------ step 2: weights
+def water_fill(inv_vol: pd.Series, total: float, cap: float) -> tuple[pd.Series, pd.Series]:
+    """Budgets proportional to inv_vol summing to total, none above cap (excess redistributed).
+
+    Example: inv_vol 1, 1, 8, total 1m, cap 200k -> raw 100k/100k/800k -> 800k capped at
+    200k, 600k left over the two others -> 400k, 400k... capped -> all 200k (sum 600k < 1m:
+    the book can't use more than n x cap).
+    """
+    budget = pd.Series(0.0, index=inv_vol.index)
+    capped = pd.Series(False, index=inv_vol.index)
+    free, left = inv_vol.index, total
+    while len(free) and left > 1e-9:
+        share = left * inv_vol[free] / inv_vol[free].sum()
+        over = share > cap
+        if not over.any():
+            budget[free] = share
+            break
+        budget[share.index[over]] = cap
+        capped[share.index[over]] = True
+        left -= cap * over.sum()
+        free = share.index[~over]
+    return budget, capped
+
+
+def compute_weights(lines: list[dict], cal: pd.DatetimeIndex, cfg: dict) -> pd.DataFrame:
+    """Daily budget per line from inverse rolling vol of its unit net PnL (incl. t)."""
+    unit = pd.DataFrame({ln["line"]: ln["pnl"].set_index("_date")["net_pnl"] for ln in lines})
+    unit = unit.reindex(cal)
+    for ln in lines:                       # after a line's start, missing (holiday) days = 0
+        start = ln["pnl"]["_date"].iloc[0]
+        unit.loc[unit.index >= start, ln["line"]] = unit.loc[unit.index >= start, ln["line"]].fillna(0.0)
+    w = int(cfg["vol_window"])
+    vol = unit.rolling(w, min_periods=w).std()
+
+    rows = []
+    for date, v in vol.iterrows():
+        v = v.dropna()
+        if v.empty:
+            continue
+        inv = 1.0 / v.clip(lower=1e-9)
+        total = float(cfg["budget_total"])
+        cap = float(cfg["cap"]) if float(cfg["cap_from_util"]) <= 0 else np.inf
+        budget, capped = water_fill(inv, total, cap)
+        raw = total * inv / inv.sum()
+        for name in v.index:
+            rows.append((date, name, v[name], raw[name], budget[name], bool(capped[name])))
+    return pd.DataFrame(rows, columns=["_date", "line", "vol", "raw_budget", "budget", "capped"])
+
+
+# ------------------------------------------------------------------ step 5: VaR
+def var_and_components(scen: np.ndarray, q: float) -> tuple[float, np.ndarray]:
+    """scen: (n_lines, n_scenarios) PnL. VaR = -quantile(1-q) of the book; components at the
+    same (interpolated) scenario sum exactly to VaR.
+
+    Example: 90 scenarios, q 0.95 -> position 0.05 x 89 = 4.45 between the 5th and 6th worst
+    (0-based 4 and 5): VaR = -(0.55 x 5th + 0.45 x 6th worst book PnL).
+    """
+    book = scen.sum(axis=0)
+    order = np.argsort(book)
+    pos = (1 - q) * (len(book) - 1)
+    lo, frac = int(np.floor(pos)), pos - np.floor(pos)
+    hi = min(lo + 1, len(book) - 1)
+    a, b = order[lo], order[hi]
+    var = -((1 - frac) * book[a] + frac * book[b])
+    comp = -((1 - frac) * scen[:, a] + frac * scen[:, b])
+    return float(var), comp
+
+
+# ------------------------------------------------------------------ runner
+def run_book(book: str = "survivors_v0", variant: str | None = None,
+             source: str = "eia_historical", save: bool = True) -> dict:
+    """Simulate one book variant day by day; print the report; save the 5 tables."""
+    cfg = load_book_config(book, variant)
+    label = f"{book}/{variant}" if variant else book
+    cap, cap_from = float(cfg["cap"]), float(cfg["cap_from_util"])
+    scfg = load_strategies_config()["global"]
+    is_end = scfg["sample_split"]["is_end"]
+    dataset = cfg.get("dataset", "outright")
+    limit, target, q = float(cfg["limit"]), float(cfg["act_at"]) * float(cfg["limit"]), float(cfg["var_q"])
+    var_w = int(cfg["var_window"])
+
+    lines = [load_line(source, spec, dataset) for spec in cfg["lines"]]
+    names = [ln["line"] for ln in lines]
+    cal = pd.DatetimeIndex(sorted(set().union(*[set(ln["pnl"]["_date"]) for ln in lines])))
+
+    # scenario price changes per line contract (radj, same mseries), aligned on the book calendar
+    dp = {}
+    for ln in lines:
+        key = (ln["ticker"], ln["mseries"])
+        if key not in dp:
+            px = load_px(ln["ticker"], source, "radj", dataset)
+            s = px[px["mseries"] == ln["mseries"]].set_index("_date")["value"].sort_index()
+            dp[key] = s.diff().reindex(cal).fillna(0.0).to_numpy()
+    size = {ln["line"]: float(scfg["contract_size"][ln["ticker"]]) for ln in lines}
+    tick_cost = {ln["line"]: float(scfg["cost_per_side"][ln["ticker"]])
+                 * float(scfg["legs_per_dataset"][dataset]) * size[ln["line"]] for ln in lines}
+    max_lots = {ln["line"]: int(scfg["max_lots"][ln["ticker"]]) for ln in lines}
+
+    weights = compute_weights(lines, cal, cfg)
+    wmap = weights.set_index(["_date", "line"])["budget"]
+
+    # per-line row lookup by date, trade state
+    rows_by_date = {ln["line"]: ln["pnl"].set_index("_date") for ln in lines}
+    state = {ln["line"]: {} for ln in lines}     # trade_id -> dict(book, unit, budget, trimmed, pending)
+    cal_idx = {d: i for i, d in enumerate(cal)}
+
+    pos_rows, daily_rows = [], []
+    cum = 0.0
+    book_hist = []
+    for i, t in enumerate(cal):
+        # ---------- step 7: PnL of day t (positions held over (t-1, t], trades at settle t)
+        gross_t = cost_t = 0.0
+        n_on = 0
+        for ln in lines:
+            name = ln["line"]
+            if t not in rows_by_date[name].index:
+                continue
+            row = rows_by_date[name].loc[t]
+            k = int(row["_tid"])
+            if k < 0:
+                continue
+            tr = ln["trades"].iloc[k]
+            st = state[name].get(k)
+            if st is None:                      # trade decided before the book had a weight
+                continue
+            unit_abs = abs(int(tr["lots"]))
+            held = st["book"]
+            gross = 0.0
+            if t > tr["_entry"]:
+                gross = held * np.sign(row["lots"]) * row["radj_chg"] * size[name]
+            cost = float(row["cost"]) * (held / unit_abs if unit_abs else 0.0)
+            trimmed_today = 0
+            if st["pending"] is not None and t >= st["pending"][0]:
+                new = st["pending"][1]
+                trimmed_today = held - new
+                cost += trimmed_today * tick_cost[name]
+                st["book"], st["trimmed"], st["pending"] = new, st["trimmed"] + trimmed_today, None
+            gross_t += gross
+            cost_t += cost
+            if held:
+                n_on += 1
+            pos_rows.append((t, name, ln["ticker"], ln["mseries"], row["matkey"], k,
+                             int(row["lots"]), int(np.sign(row["lots"]) * held) if t > tr["_entry"] else 0,
+                             st["trimmed"], st["budget"], gross, cost, gross - cost))
+        net_t = gross_t - cost_t
+        cum += net_t
+        book_hist.append(net_t)
+
+        # ---------- steps 3-6 at close t
+        lo = max(0, i - var_w + 1)
+        open_vec, open_ref, new_vec, new_ref = [], [], [], []
+        for ln in lines:
+            name = ln["line"]
+            trd = ln["trades"]
+            # open into t+1: entry_date <= t < exit_date
+            live = trd[(trd["_entry"] <= t) & (trd["_exit"] > t)]
+            for k, tr in live.iterrows():
+                st = state[name].get(k)
+                if st and st["book"] > 0:
+                    lots = st["pending"][1] if st["pending"] else st["book"]
+                    open_vec.append((name, int(tr["side"]) * lots))
+                    open_ref.append((name, k))
+            # new entries decided at t (sized below, once the book VaR is known)
+            for k, tr in trd[trd["_decision"] == t].iterrows():
+                budget = wmap.get((t, name))
+                if budget is None or np.isnan(budget):
+                    continue
+                new_ref.append((name, k, budget, int(tr["side"]), float(tr["entry_var"])))
+
+        def scen_matrix(vec):
+            if not vec:
+                return np.zeros((0, i + 1 - lo))
+            mats = []
+            for item in vec:
+                name, lots = item[0], item[1]
+                ln = lines[names.index(name)]
+                mats.append(lots * size[name] * dp[(ln["ticker"], ln["mseries"])][lo:i + 1])
+            return np.vstack(mats)
+
+        s_open = scen_matrix(open_vec)
+        have = i + 1 >= var_w
+        v0 = var_and_components(s_open, q)[0] if have and len(s_open) else 0.0
+        cap_on = cap_from > 0 and v0 / limit >= cap_from      # util-triggered cap on new entries
+        for name, k, budget, side, evar in new_ref:
+            b = min(budget, cap) if cap_on else budget
+            full = min(int(np.floor(b / (evar * size[name]))), max_lots[name])
+            new_vec.append((name, side * full, k, b))
+        s_new = scen_matrix(new_vec)
+        v1 = var_and_components(np.vstack([s_open, s_new]), q)[0] if have and (len(s_open) or len(s_new)) else 0.0
+        var_pre, zone, scale, trimmed_lots, action = v1, "normal", 1.0, 0, ""
+
+        if have and v0 > target:
+            zone, scale = "trimmed", 0.0
+            lots_now = [v for _, v in open_vec]
+            scen = s_open.copy()
+            unit_scen = np.vstack([s_open[j] / lots_now[j] if lots_now[j] else s_open[j] * 0
+                                   for j in range(len(lots_now))])
+            done = set()
+            var_now, comp = var_and_components(scen, q)
+            while var_now > target and len(done) < len(lots_now):
+                cand = [j for j in np.argsort(-comp) if j not in done and comp[j] > 0 and lots_now[j] != 0]
+                if not cand:
+                    break
+                j = cand[0]
+                sign, n = int(np.sign(lots_now[j])), abs(lots_now[j])
+
+                def var_with(cut):
+                    s2 = scen.copy()
+                    s2[j] = unit_scen[j] * sign * (n - cut)
+                    return var_and_components(s2, q)[0]
+
+                if var_with(n) > target:
+                    cut = n
+                else:                           # fewest lots that bring VaR <= target
+                    a, b = 0, n
+                    while b - a > 1:
+                        m = (a + b) // 2
+                        a, b = (m, b) if var_with(m) > target else (a, m)
+                    cut = b
+                lots_now[j] = sign * (n - cut)
+                scen[j] = unit_scen[j] * lots_now[j]
+                trimmed_lots += cut
+                name, k = open_ref[j]
+                st = state[name][k]
+                nxt = cal[i + 1] if i + 1 < len(cal) else t
+                st["pending"] = (nxt, abs(lots_now[j]))
+                action += f"trim {name} -{cut}; "
+                done.add(j)
+                var_now, comp = var_and_components(scen, q)
+            var_post = var_now
+        elif have and v1 > target and len(s_new):
+            zone = "scaled"
+            scale = max(0.0, min(1.0, (target - v0) / (v1 - v0))) if v1 > v0 else 0.0
+            var_post = None
+        else:
+            var_post = None
+
+        for name, lots, k, budget in new_vec:
+            book_lots = int(np.floor(abs(lots) * scale))
+            state[name][k] = {"book": book_lots, "budget": budget, "trimmed": 0, "pending": None}
+        if var_post is None:
+            final = list(open_vec)
+            final += [(n_, int(np.sign(l_) * np.floor(abs(l_) * scale))) for n_, l_, _, _ in new_vec]
+            var_post = var_and_components(scen_matrix(final), q)[0] if have and final else 0.0
+        if zone == "scaled":
+            action = f"new entries x{scale:.2f}"
+
+        hist = np.array(book_hist[-var_w:])
+        realised = float(-np.quantile(hist, 1 - q)) if len(hist) >= var_w else np.nan
+        prev_var = daily_rows[-1][8] if daily_rows else np.nan
+        daily_rows.append((t, sum(1 for n_ in names if (t, n_) in wmap.index), n_on, gross_t, cost_t,
+                           net_t, cum, var_pre, var_post, var_post / limit, realised,
+                           realised / limit if realised == realised else np.nan,
+                           zone, scale, trimmed_lots, action.strip(),
+                           bool(prev_var == prev_var and net_t < -prev_var)))
+
+    # ---------- tables
+    dates = lambda s: s.dt.strftime(DATE_FORMAT)
+    weights_out = weights.assign(valuedate=dates(weights["_date"]))[COLS["weights"]]
+    positions = pd.DataFrame(pos_rows, columns=["_date"] + COLS["positions"][1:])
+    positions.insert(0, "valuedate", dates(positions["_date"]))
+    positions = positions[COLS["positions"]]
+    daily = pd.DataFrame(daily_rows, columns=["_date"] + COLS["daily"][1:-1])
+    daily["sample"] = sample_label(daily["_date"], is_end).to_numpy()
+    daily.insert(0, "valuedate", dates(daily["_date"]))
+
+    active = daily[daily["n_lines"] > 0]
+    reports, contribs = [], []
+    line_pnl = (pd.DataFrame(pos_rows, columns=["_date"] + COLS["positions"][1:])
+                .pivot_table(index="_date", columns="line", values="net_pnl", aggfunc="sum")
+                .reindex(active["_date"]).fillna(0.0))
+    line_on = (pd.DataFrame(pos_rows, columns=["_date"] + COLS["positions"][1:])
+               .assign(on=lambda x: x["book_lots"] != 0)
+               .pivot_table(index="_date", columns="line", values="on", aggfunc="max")
+               .reindex(active["_date"]).fillna(False))
+    for smp in ("IS", "OOS", "ALL"):
+        d = active if smp == "ALL" else active[active["sample"] == smp]
+        if d.empty:
+            continue
+        pnl = d["net_pnl"]
+        eq = pnl.cumsum()
+        worst = d.loc[pnl.idxmin()]
+        reports.append((label, smp, d["valuedate"].iloc[0], d["valuedate"].iloc[-1], len(d),
+                        pnl.sum(), pnl.mean() / pnl.std() * np.sqrt(252) if pnl.std() > 0 else np.nan,
+                        (eq - eq.cummax()).min(), (pnl[d["n_on"] > 0] > 0).mean(),
+                        d["risk_util"].mean(), d["risk_util"].max(),
+                        (d["var95_pre"] > target).mean(), (d["zone"] == "trimmed").sum(),
+                        int(d["lots_trimmed"].sum()), int(d["var_breach"].sum()),
+                        d["var_breach"].mean(), worst["valuedate"], worst["net_pnl"]))
+        lp = line_pnl.loc[d["_date"]]
+        bk = lp.sum(axis=1)
+        for name in lp.columns:
+            contribs.append((label, smp, name, lp[name].sum(), lp[name].std(),
+                             lp[name].cov(bk) / bk.var() if bk.var() > 0 else np.nan,
+                             line_on.loc[d["_date"], name].mean()))
+    out = {
+        "weights": weights_out,
+        "positions": positions,
+        "daily": daily[COLS["daily"]],
+        "report": pd.DataFrame(reports, columns=COLS["report"]),
+        "risk_contrib": pd.DataFrame(contribs, columns=COLS["risk_contrib"]),
+    }
+
+    _print_summary(label, out)
+    if save:
+        folder = get_data_root() / "sst" / source / "_book" / label
+        for name, df in out.items():
+            save_table(df, folder / f"{name}.parquet", COLS[name])
+        print(f"\nSaved to data/sst/{source}/_book/{label}/")
+    return out
+
+
+def compare_books(book: str = "survivors_v0", variants: list[str] | None = None,
+                  source: str = "eia_historical") -> pd.DataFrame:
+    """Side-by-side report of saved variants (one row per variant x sample)."""
+    variants = variants or book_variants(book)
+    rows = []
+    for v in variants:
+        folder = get_data_root() / "sst" / source / "_book" / book / v
+        rep_ = pd.read_parquet(folder / "report.parquet")
+        daily = pd.read_parquet(folder / "daily.parquet")
+        for _, r in rep_.iterrows():
+            d = daily if r["sample"] == "ALL" else daily[daily["sample"] == r["sample"]]
+            rows.append({"variant": v, "sample": r["sample"], "net_pnl_m": r["net_pnl"] / 1e6,
+                         "sharpe": r["sharpe"], "max_dd_m": r["max_dd"] / 1e6,
+                         "pnl_per_dd": r["net_pnl"] / -r["max_dd"] if r["max_dd"] < 0 else np.nan,
+                         "avg_util": r["avg_util"], "max_util": r["max_util"],
+                         "pct_scaled": (d["zone"] == "scaled").mean(),
+                         "pct_trimmed": (d["zone"] == "trimmed").mean(),
+                         "lots_trimmed": r["lots_trimmed"], "breach_rate": r["breach_rate"],
+                         "worst_day": r["worst_day"], "worst_day_m": r["worst_day_pnl"] / 1e6})
+    out = pd.DataFrame(rows)
+    print(f"\n=== {book}: variants compared ===")
+    print(out.round(2).to_string(index=False))
+    return out
+
+
+def _print_summary(book: str, out: dict):
+    pd.set_option("display.width", 220)
+    rep = out["report"].copy()
+    for c in ("net_pnl", "max_dd", "worst_day_pnl"):
+        rep[c] = (rep[c] / 1e6).round(2)
+    print(f"\n=== book {book} (PnL / DD in $m) ===")
+    print(rep.drop(columns=["book"]).round(2).to_string(index=False))
+    rc = out["risk_contrib"].query("sample == 'ALL'").copy()
+    rc["net_pnl"] = (rc["net_pnl"] / 1e6).round(2)
+    print("\n=== risk contribution (ALL) ===")
+    print(rc.drop(columns=["book", "sample"]).round(3).sort_values("risk_contrib", ascending=False).to_string(index=False))
+
+
+if __name__ == "__main__":
+    for v in book_variants("survivors_v0"):
+        run_book("survivors_v0", v)
+    compare_books("survivors_v0")

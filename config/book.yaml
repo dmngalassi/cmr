@@ -1,0 +1,39 @@
+# Portfolio books built from strategy lines (strategies/book.py, STRATEGIES.md 2.8).
+# A book only sizes and risk-manages: direction and timing come from each line's
+# own backtest (data/sst/<source>/<T>/<strategy>/<param_set>/). Once a book's OOS
+# has been looked at, its params are frozen: changes need a new book name.
+#
+# Sizing:  budget_i = limit * (1/vol_i) / sum(1/vol), vol_i = std of the line's unit
+#          daily net PnL (at the backtest's $100k) over vol_window days (incl. t),
+#          capped at `cap` (excess redistributed). Book lots = floor(budget / (entry_var * size)).
+# Risk:    ex-ante 1d VaR (historical simulation: today's net lots x last var_window
+#          radj changes, quantile var_q). Above act_at * limit: new entries scaled,
+#          then existing lines trimmed, highest component VaR first, back to act_at * limit.
+
+books:
+  survivors_v0:                       # 17-12-2026, owner: config/survivors.yaml lines, equal risk
+    lines:
+      - {ticker: CL, strategy: r2v,      param_set: fast10_p80}
+      - {ticker: HO, strategy: r2v,      param_set: fast10_p80}
+      - {ticker: HO, strategy: r2v,      param_set: swing_p80}
+      - {ticker: CL, strategy: tf,       param_set: sma_20_50}
+      - {ticker: HO, strategy: tf,       param_set: sma_20_50}
+      - {ticker: CL, strategy: mom,      param_set: macd_hist}
+      - {ticker: HO, strategy: mom,      param_set: macd_hist}
+      - {ticker: HO, strategy: inv_surp, param_set: dist_s8}
+      - {ticker: CL, strategy: cta,      param_set: cross50_rank_fast}
+      - {ticker: HO, strategy: cta,      param_set: cross50_rank_fast}
+    dataset: outright
+    limit: 1000000                    # book 1d VaR95 limit, USD (also the sum of line budgets)
+    act_at: 0.70                      # scale new entries / trim above this share of the limit
+    cap: 200000                       # max budget per line (per-trade 1d VaR), USD (see variants)
+    vol_window: 252                   # days of unit PnL for the inverse-vol weights
+    var_window: 90                    # days of radj changes in the ex-ante VaR scenarios
+    var_q: 0.95
+    variants:                         # same lines and risk rules, different sizing (17-12-2026, owner)
+      capital_cap:                    # budgets sum to the limit, $200k cap always (water-filled)
+        budget_total: 1000000
+        cap_from_util: 0.0
+      util50:                         # budgets x2.4 -> book util ~50% on average, same $1m VaR limit
+        budget_total: 2400000         # G = 0.50 / 0.21 (avg ex-ante util of capital_cap on IS 2016-21) = 2.4
+        cap_from_util: 0.50           # no cap below 50% util; new entries capped at $200k above
