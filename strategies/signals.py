@@ -21,6 +21,7 @@ from backtest.io import (
     write_params_snapshot,
 )
 from strategies.inventory import WEEKLY_COLUMNS, build_inventory
+from models.cta import _signed_pct_index, load_cta_config
 from utils.paths import get_data_root
 
 
@@ -412,6 +413,31 @@ def load_cta_index(ticker: str, source: str, combo: str, column: str) -> pd.Data
     return data[["_date", "cta_index"]].sort_values("_date").reset_index(drop=True)
 
 
+def load_cta_gap_index(ticker: str, source: str, combo: str, column: str = "rank_index") -> pd.DataFrame:
+    """CTA crack index from the legs: _date, cta_index (STRATEGIES 2.7g).
+
+    CTAs trade the outrights, not the crack, so crack pressure = crowding of the
+    product leg minus crowding of crude. ticker "RB_CL" -> gap = rank_RB - rank_CL
+    (-200..+200), re-ranked with the same signed percentile as the outright index
+    (models/cta.py step 5, previous index_window - 1 |gap|) -> -100..+100.
+    Example: rank_RB +88, rank_CL +5 -> gap +83; 228 of the previous 251 |gap|
+    smaller -> +91 (crack crowded long by CTA flow -> fade = short the crack).
+    """
+    legs = ticker.split("_")
+    if len(legs) != 2:
+        raise ValueError(f"rank_gap needs a crack ticker like RB_CL, got '{ticker}'.")
+    product = load_cta_index(legs[0], source, combo, column).rename(columns={"cta_index": "a"})
+    crude = load_cta_index(legs[1], source, combo, column).rename(columns={"cta_index": "b"})
+    both = product.merge(crude, on="_date", how="inner").dropna().reset_index(drop=True)
+    gap = (both["a"] - both["b"]).to_numpy()
+
+    window = int(load_cta_config()["index_window"])
+    index = np.full(len(gap), np.nan)
+    for i in range(window - 1, len(gap)):
+        index[i] = _signed_pct_index(gap[i - window + 1:i], gap[i:i + 1])[0]
+    return pd.DataFrame({"_date": both["_date"], "cta_index": index})
+
+
 def signal_cta(base: pd.DataFrame, index: pd.Series, entry: str, threshold: float) -> pd.DataFrame:
     """cta: fade CTA crowding.
 
@@ -577,7 +603,10 @@ def _build_cta(ticker: str, source: str, params: dict) -> pd.DataFrame:
         out["signal_value"] = out["signal_value"].round(4)
         return out[["_date", "mseries", "matkey", "signal_value", "signal"]]
 
-    cta = load_cta_index(ticker, source, p["combo"], p["index"])
+    if p["index"] == "rank_gap":            # crack: product leg minus crude (2.7g)
+        cta = load_cta_gap_index(ticker, source, p["combo"])
+    else:
+        cta = load_cta_index(ticker, source, p["combo"], p["index"])
     index = base[["_date"]].merge(cta, on="_date", how="left")["cta_index"]
     index.index = base.index
     if p["entry"] == "sign":

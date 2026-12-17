@@ -308,6 +308,15 @@ strategies:
       dist_s4_tt80:  {tickers: [HO], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
       dist_s8_tt:    {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: sign, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
       dist_s8_tt80:  {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      # Crack versions (17-12-2026, composite thread): same signal, traded on the
+      # product crack (HO_CL / RB_CL) to strip crude beta. Grid = outright grid, fixed
+      # before running. HO_CL OOS partly seen (crack part of HO dist_s8 PnL); RB_CL clean.
+      dist_s1_crack: {tickers: [HO_CL], series: stocks_distillate, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4_crack: {tickers: [HO_CL], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8_crack: {tickers: [HO_CL], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s1_crack: {tickers: [RB_CL], series: stocks_gasoline_total, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s4_crack: {tickers: [RB_CL], series: stocks_gasoline_total, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s8_crack: {tickers: [RB_CL], series: stocks_gasoline_total, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
 
   inv_lvl:                              # stocks vs 5y same-week average (dev_pct), rolling p20/p80
     param_sets:
@@ -346,6 +355,13 @@ strategies:
       # Designed AFTER the 2022-24 reveal of this family -> OOS not clean (STRATEGIES 2.7).
       band50_90_rank_fast:  {tickers: [CL, HO, RB], index: rank_index, entry: band, enter: 50, exit_at: 90, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
       band50_90_rank_swing: {tickers: [CL, HO, RB], index: rank_index, entry: band, enter: 50, exit_at: 90, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      # CTA crack gap (17-12-2026, composite thread, STRATEGIES 2.7g): index = rank_<product> - rank_CL,
+      # re-ranked to -100..+100 (signals.load_cta_gap_index). Same grid as touch80/unwind80, fixed a priori.
+      # Warm-up -> IS = Apr-2018..2021. Pre-check: RB_CL monotonic fade, HO_CL flat (run for the record).
+      touch80_gap_fast:     {tickers: [RB_CL, HO_CL], index: rank_gap, entry: touch, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      touch80_gap_swing:    {tickers: [RB_CL, HO_CL], index: rank_gap, entry: touch, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      unwind80_gap_fast:    {tickers: [RB_CL, HO_CL], index: rank_gap, entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      unwind80_gap_swing:   {tickers: [RB_CL, HO_CL], index: rank_gap, entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
       # Cross variant (owner, 17-12-2026, before any band run on the owner's side):
       # enter on the +-50 cross, exit when the index falls back through +-50
       # (45 -> 50 enter, 47 exit) or TP / SL / MAXHOLD; no +-90 exit.

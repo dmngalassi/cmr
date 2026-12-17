@@ -316,6 +316,7 @@ Added 16-12-2026. All on **radj M1**, textbook parameters fixed a priori (not tu
 
 ### 2.4 Composite: seasonality + momentum (later)
 Seasonal reversion says "stretched", momentum says "still running, wait". Combine step between signals and engine.
+- **Gate study (17-12-2026, `strategies/composite_diag.py`, IS only):** survivor lines X gated by Y's position at X's decision date (agree-only / not-opposite), all 42 ordered pairs within CL and HO. Findings: r2v, tf and cta are one long trend/carry bet (same side 69–85% when both on); macd is the only diversifier (PnL corr −0.15/−0.27 vs tf). k-of-N voting leaves ≤ 5–9 entries/yr at k ≥ 3 → dropped. 11/40 gates lift Sharpe > 0.1 with ≥ 20 trades, but ~80 tests → no gate promoted. Vol-regime sizing of trend lines also rejected on IS pre-check (high-vol entries are the worst for tf/macd, opposite of the hypothesis).
 
 ### 2.6 Inventory / fundamentals: `inv_surp`, `inv_lvl` (16-12-2026)
 Code: `strategies/inventory.py` (registered in `signals.py`). Data: `data/eia/weekly/detailed/stocks.parquet` (WPSR psw02, local history from 25-12-2009; Google Sheets keeps 260 weeks only). Trade radj M1, `roll_mode: same_day`. Low stocks / tighter than normal = **long**.
@@ -385,6 +386,38 @@ Code: `strategies/inventory.py` (registered in `signals.py`). Data: `data/eia/we
 | **HO dist_s8** | 0.51 / 23.8 | **0.49 / 7.2** | 32 | **pass** (caveat: OOS PnL all 2022, longs; 2023–24 negative) |
 
 - **Status:** HO dist_s8 joins the survivors on probation (live paper tracking); crude inventory signals back to "idea" (the tt filter did not survive: IS-fitted, as suspected).
+
+#### 2.6b Crack versions: `{dist,gaso}_s{1,4,8}_crack` (17-12-2026)
+- **Thesis:** a product stock surprise is a crack story; the outright also carries crude beta the signal can't explain. Same signal and params as the outright sets, traded on HO_CL / RB_CL radj M1 (1,000 bbl, cost 0.01 = ~3% of VaR).
+- **Pre-check (before building):** HO dist_s8 outright IS gross PnL split at the same lots: crude part 1.67m (Sharpe 0.66), crack part 0.74m (Sharpe 0.57, positive 4/6 years; 2021 = crude beta: crude 2.04m vs crack 0.05m). OOS crack part (0.26) was also printed → HO_CL OOS partly seen. RB_CL clean (gasoline OOS never revealed).
+- **Grid** = outright grid (n = 1/4/8, threshold 1.0, `fast`), fixed before running. Predictions written before the run: HO_CL s4/s8 IS Sharpe > 0.3, longs doing the work (hit); RB_CL s1 > 0, s4/s8 < 0 (miss: all ≈ 0).
+- **IS results (2016–21):**
+
+| param_set | Sharpe | hit | net_R | trades | max DD $m | longs R (n) | shorts R (n) | vs outright Sharpe |
+|---|---|---|---|---|---|---|---|---|
+| dist_s1_crack | 0.07 | 0.52 | 2.9 | 97 | −1.42 | +8.0 (50) | −2.7 (47) | 0.00 |
+| **dist_s4_crack** | **0.87** | **0.59** | **37.9** | 103 | −1.15 | +24.9 (59) | **+13.0 (44)** | 0.44 |
+| **dist_s8_crack** | **0.51** | 0.55 | 25.7 | 113 | −1.68 | +28.9 (72) | −3.3 (41) | 0.51 |
+| gaso_s1_crack | 0.11 | 0.55 | 4.9 | 98 | −1.71 | −0.6 (48) | +5.5 (50) | 0.45 |
+| gaso_s4_crack | −0.20 | 0.50 | −10.9 | 111 | −2.33 | −13.5 (57) | +2.6 (54) | −0.41 |
+| gaso_s8_crack | 0.13 | 0.52 | 6.4 | 91 | −2.09 | +8.4 (54) | −2.0 (37) | −0.48 |
+
+- net_R by year: dist_s4_crack −0.4 / 3.5 / −4.9 / 8.6 / 16.6 / 14.5 (2016→21); dist_s8_crack −9.5 / 8.6 / −6.4 / 1.7 / 22.4 / 8.8 → concentrated in 2020–21.
+- Distillate: crack ≥ outright, shorts work on the crack at n = 4 (crude beta removed). Gasoline: nothing on the crack either → seasonal norm too crude for gasoline, RB_CL back to idea.
+- **Caveat:** outright dist_s4 failed OOS (−0.36). If s4_crack passes, "outright s4 failed on crude beta in 2022–24" is a hypothesis to check, not a conclusion.
+- **OOS candidates (decided before reveal, both, no pick on IS rank):** HO_CL dist_s4_crack, HO_CL dist_s8_crack.
+- **Predictions (17-12-2026, before reveal):** dist_s4_crack OOS > 0 and Sharpe ≥ 0.43 (½ IS); dist_s8_crack OOS > 0 (lower confidence: OOS crack part 0.26 already seen). Rule 1.8 applies.
+
+**OOS revealed 17-12-2026** (rule 1.8: OOS > 0 and OOS Sharpe ≥ ½ IS):
+
+| param_set | IS Sharpe / net_R | OOS Sharpe / net_R | OOS trades / hit | OOS by year (R) 2022 / 23 / 24 | Prediction | Verdict |
+|---|---|---|---|---|---|---|
+| HO_CL dist_s4_crack | 0.87 / 37.9 | **−0.66 / −10.4** | 35 / 0.43 | +0.9 / −3.6 / −7.7 | miss | fail → idea |
+| HO_CL dist_s8_crack | 0.51 / 25.7 | 0.16 / 2.3 | 32 / 0.47 | +11.1 / −1.7 / −7.2 | OOS > 0 hit | fail (0.16 < 0.26) → idea |
+
+- OOS shorts lose on both (−10.9R / −8.2R, hit 0.39); s8 longs +10.5R. 2023–24 negative like the outright. s4_crack ex-top-3 trades −17.8R.
+- "Outright dist_s4 failed on crude beta" → **rejected**: the crack s4 fails too. The IS short-side improvement on the crack did not carry over.
+- **Status:** both back to idea. HO dist_s8 outright stays on probation (OOS 0.49 > crack 0.16): stripping crude did not help out of sample.
 
 ---
 
@@ -525,6 +558,48 @@ Code: `strategies/inventory.py` (registered in `signals.py`). Data: `data/eia/we
   - Predictions: sign_trend passes all 3 → **wrong**; persist positive → **wrong** (7of10 −31R). Ticker pattern: cross > persist on HO held, persist > cross on CL **failed** → noise.
   - Even in the 2022–24 trend regime (all tf sets positive OOS), CTA-index trend rules made ≈ 0 on OOS decisions; cross sets small positive but ex-top3 negative.
 - **Status (17-12-2026):** no CTA-index strategy promoted. `cross50_rank_fast` (IS plateau, OOS slightly positive on CL/HO) = the only one worth live paper tracking. The CTA model stays as a **positioning gauge** (dashboard, morning note), not a signal.
+
+#### 2.7g CTA crack gap: `cta/{touch,unwind}80_gap_{fast,swing}` (17-12-2026)
+- **Thesis:** CTAs trade the outrights, not the crack. HO/RB = CL + crack, so CTA buying in the product leg lifts the crack and buying in CL compresses it: crack pressure ≈ crowding(product) − crowding(CL). When the gap is extreme the crack is inflated / depressed by flow → fade it. Relative-value MR (none tested so far: all MR tests were outrights).
+- **Index (`index: rank_gap`, `signals.load_cta_gap_index`):** gap = rank_index(product) − rank_index(CL) (−200..+200), re-ranked with the outright step 5 (`models/cta.py` `_signed_pct_index`, previous 251 |gap|) → −100..+100. Linear /2 rejected: legs co-move (corr 0.83 HO/CL, 0.76 RB/CL) → ±80 on 0% of days. Re-rank base rates (≥ +80 / ≤ −80): RB_CL 18.7% / 4.7%, HO_CL 11.6% / 12.6%. Warm-up → **IS = Apr-2018..2021 (~3.7y)**.
+- **Option rejected:** running the CTA model on the crack price (= trend on the crack, not positioning).
+- **Pre-check (IS, fwd crack move in VaR60 units, entry t+1):** RB_CL monotonic over 5 buckets at 10d: ≤ −80 +0.90 (63 days) … middle +0.33 (drift) … ≥ +80 −0.88 (113 days, 62% down); unwind from top −2.09 (21 events). HO_CL flat (≤ −80 −0.18, wrong sign; ≥ +80 only 10 days). Overlapping 10d windows → ~10–20 independent episodes per side; RB ≥ +80 side mostly 2020.
+- **Grid (fixed a priori = outright cta grid):** touch / unwind × fast / swing at ±80, RB_CL + HO_CL (HO_CL for the record, owner). OOS clean: new signal, new instrument.
+- **Predictions (before the run):** RB_CL all 4 sets net_R > 0; unwind > touch per trade; ≥ +80 side earns mostly 2020. HO_CL ≈ 0 / negative.
+- **IS results (Apr-2018..2021; report Sharpe includes the flat 2015–Mar-2018 days):**
+
+| set | ticker | Sharpe | hit | net_R | trades | R/trade | longs R (n) | shorts R (n) | ex-top3 R |
+|---|---|---|---|---|---|---|---|---|---|
+| **touch80_gap_fast** | **RB_CL** | **0.61** | 0.57 | **15.6** | 37 | 0.42 | +6.3 (13) | +9.4 (24) | **+8.4** |
+| touch80_gap_swing | RB_CL | 0.36 | 0.67 | 13.2 | 12 | 1.10 | +7.5 (4) | +7.5 (8) | +3.7 |
+| unwind80_gap_fast | RB_CL | 0.20 | 0.54 | 4.4 | 24 | 0.19 | +4.0 (8) | +0.5 (16) | −3.8 |
+| unwind80_gap_swing | RB_CL | 0.16 | 0.58 | 5.3 | 12 | 0.44 | +3.2 (3) | +3.8 (9) | −5.6 |
+| touch80_gap_fast | HO_CL | −0.21 | 0.45 | −5.1 | 31 | −0.16 | −6.9 (26) | +1.8 (5) | −11.7 |
+| touch80_gap_swing | HO_CL | 0.02 | 0.60 | 0.7 | 10 | 0.07 | | | −8.1 |
+| unwind80_gap_fast | HO_CL | 0.04 | 0.45 | 0.8 | 20 | 0.04 | | | −4.8 |
+| unwind80_gap_swing | HO_CL | 0.33 | 0.70 | 10.4 | 10 | 1.04 | +6.1 (6) | +4.3 (4) | −1.4 |
+
+  - RB_CL touch80_gap_fast net_R by year 2018–21: +1.4 / +3.4 / +4.7 / +6.2. unwind80_gap_fast: +0.4 / −10.2 / +11.1 / +3.2.
+  - Predictions scored: RB_CL all > 0 **hit**; unwind > touch **miss** (on the crack the crowding state pays, waiting for the unwind gives it back); ≥ +80 mostly 2020 **miss** (touch_fast positive every year, both sides); HO_CL ≈ 0 **hit** (unwind_swing +10R on 10 trades = noise).
+- **OOS candidates (decided before reveal, 17-12-2026):** RB_CL `touch80_gap_fast`: OOS net_R > 0 and Sharpe ≥ **0.42** (IS Sharpe on the live window Apr-2018+ ≈ 0.84, the report's 0.61 is diluted by warm-up days; OOS has none), both sides > 0. RB_CL `touch80_gap_swing` (sibling, 12 IS trades): OOS > 0.
+- **Reveal scope (owner, 17-12-2026):** OOS revealed for all 8 combos out of curiosity. Verdicts apply to the 2 candidates only; the other 6 cannot be promoted on their OOS (would be choosing on OOS).
+
+**OOS revealed 17-12-2026** (2022 → Apr-2024):
+
+| set | ticker | IS Sharpe / net_R | OOS Sharpe / net_R | OOS trades / hit | longs R (n) / shorts R (n) | ex-top3 | Verdict |
+|---|---|---|---|---|---|---|---|
+| **touch80_gap_fast** | **RB_CL** | 0.61 / 15.6 | **−0.35 / −4.4** | 30 / 0.43 | +0.6 (5) / −5.0 (25) | −11.1 | **fail → idea** |
+| **touch80_gap_swing** | **RB_CL** | 0.36 / 13.2 | 0.02 / 0.3 | 6 / 0.50 | +2.2 (3) / −3.7 (3) | −10.7 | **fail** (> 0 hit, Sharpe ≪ ½ IS) |
+| unwind80_gap_fast | RB_CL | 0.20 / 4.4 | −0.28 / −2.6 | 17 / 0.41 | | −8.8 | record only |
+| unwind80_gap_swing | RB_CL | 0.16 / 5.3 | 0.07 / 1.0 | 6 / 0.50 | | −10.3 | record only |
+| touch80_gap_fast | HO_CL | −0.21 / −5.1 | 0.76 / 26.8 | 50 / 0.56 | +24.2 (14) / +2.6 (36) | +0.5 | record only (IS negative) |
+| touch80_gap_swing | HO_CL | 0.02 / 0.7 | 1.17 / 43.1 | 18 / 0.72 | +39.5 (9) / +1.7 (9) | +10.1 | record only (IS ≈ 0) |
+| unwind80_gap_fast | HO_CL | 0.04 / 0.8 | 0.25 / 5.0 | 29 / 0.48 | | −11.0 | record only |
+| unwind80_gap_swing | HO_CL | 0.33 / 10.4 | −0.13 / −2.3 | 12 / 0.50 | | −14.8 | record only |
+
+- RB_CL: the crowded-short side (24 IS trades, +9.4R) flips to −5.0R on 25 OOS trades; no RB_CL trade in 2024.
+- HO_CL OOS = 2022 longs (+24R fast / +40R swing): CTAs crowded long crude vs diesel while the post-invasion diesel crack exploded. A war regime the touch rule happened to be long, not a CTA effect; IS was ≤ 0 → **not promotable** (choosing on OOS). Textbook example of why non-candidates are revealed "for curiosity" only.
+- **Status:** no crack-gap set promoted. The crack index stays as a gauge (dashboard idea), not a signal.
 
 ## 3. Open questions
 1. Seasonality: ≥4/5 vs 5/5 → test both, pick on in-sample only.
