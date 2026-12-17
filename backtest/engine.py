@@ -84,7 +84,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
     """Run the day-by-day state machine on one (ticker, dataset, mseries).
 
     series: sorted by _date with columns
-        _date, matkey, value (radj), var, signal, signal_value
+        _date, matkey, value (radj), var, signal, signal_value [, hold]
     Returns (daily_rows, trade_rows, blocked_entry_days).
     """
     g = params["global"]
@@ -119,6 +119,11 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
     last_exit_side = 0
 
     rows = series.reset_index(drop=True)
+    # Optional `hold` column (event-entry strategies, e.g. cta band): `signal`
+    # = entry event only, `hold` = state to keep. FLIP then uses hold
+    # (whatever exit_on_flip says), and no re-entry happens unless a new
+    # entry event fires. Without `hold`, behaviour is unchanged.
+    has_hold = "hold" in rows.columns
     for i in range(1, len(rows)):
         prev, row = rows.iloc[i - 1], rows.iloc[i]
         chg = row["value"] - prev["value"]
@@ -145,7 +150,9 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
                 reason = "MAXHOLD"
             elif row["matkey"] != pos["matkey"] and roll_mode == "exit":
                 reason = "ROLL"
-            elif exit_on_flip and prev["signal"] != pos["side"]:
+            elif has_hold and prev["hold"] != pos["side"]:
+                reason = "FLIP"                          # hold state ended (always on when present)
+            elif not has_hold and exit_on_flip and prev["signal"] != pos["side"]:
                 reason = "FLIP"
 
             if reason is None and row["matkey"] != pos["matkey"]:
@@ -277,10 +284,13 @@ def run_backtest(
                     on="_date",
                     how="left",
                 )
-                .merge(sig[["_date", "signal", "signal_value"]], on="_date", how="left")
+                .merge(sig[["_date", "signal", "signal_value"]
+                           + (["hold"] if "hold" in sig else [])], on="_date", how="left")
                 .sort_values("_date")
             )
             series["signal"] = series["signal"].fillna(0).astype(int)
+            if "hold" in series:
+                series["hold"] = series["hold"].fillna(0).astype(int)
 
             daily, trades, blocked = simulate_series(series, {**params, "_ticker": ticker})
             if blocked:

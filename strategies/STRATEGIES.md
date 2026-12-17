@@ -402,7 +402,129 @@ Code: `strategies/inventory.py` (registered in `signals.py`). Data: `data/eia/we
 - **Pre-run prediction (on record):** `touch` loses (crowded trends keep running: CL tf IS entries made while crowded same side = +16.7R); `unwind` is the one with a flow story.
 - **Crowding filter on tf/mom (idea B): dropped as a strategy.** IS pre-check CL: binds on 2/29 sma_20_50 trades (rank; both winners, +16.7R) and 6/69 macd_hist; p97 0/29 and 4/69. tf enters at flips when CTA positioning ≈ 0, so the filter is near no-op and cuts the trend tail; tf/mom OOS is already revealed anyway.
 - **Luck bar:** ~0.7 IS Sharpe for 24 combos, few events (unwind ≈ 15–35 per ticker IS) → judge pooled across tickers, not one cell.
-- **Status:** IS run pending owner review.
+- **IS results (net_R, 17-12-2026):** touch loses on 11/12 combos (prediction held). Best: `unwind80_rank_fast` CL 9.8 / HO 6.7 / RB 6.8 (Sharpe 0.44 / 0.27 / 0.29); rank beats p97 → index choice = rank.
+  - IS deep-dive (pooled): 79 trades = 49 episodes (19 hit 2–3 tickers the same week), +23.4R, hit 56%, t ≈ 1.5; 2017 = 16.5R of it; shorts +20.6R, longs +2.8R.
+  - Pre-reveal prediction: CL passes, HO/RB fail.
+- **OOS verdict (revealed 17-12-2026, 2022 – Apr-24; `unwind80_rank_fast` frozen).** Rule: OOS net_R > 0 and Sharpe ≥ ½ IS.
+
+    | ticker | IS Sharpe / net_R | OOS Sharpe / net_R | OOS trades | bar | result |
+    |---|---|---|---|---|---|
+    | CL | 0.44 / 9.8 | −0.91 / −8.4 | 11 | 0.22 | FAIL |
+    | HO | 0.27 / 6.7 | 0.54 / 2.0 | 2 | 0.14 | pass on 2 trades → untestable |
+    | RB | 0.29 / 6.8 | 0.03 / 0.2 | 8 | 0.15 | FAIL |
+
+  - Pooled OOS: 21 trades, −6.2R, hit 48%; ex-top3 −12.4R. CL shorts −9.0R on 4 trades (2022–24 crowded longs kept running). Prediction wrong on CL.
+  - Few OOS events (21 vs 79 IS over ~half the time): cause not checked.
+- **Full curiosity reveal (17-12-2026, other 7 sets, NO promotion agreed before the run).** Prediction on record: touch worse OOS, other unwind sets ≈ 0 or negative → **wrong**.
+
+    | set | IS net_R CL / HO / RB | OOS net_R CL / HO / RB | OOS sum R (trades) |
+    |---|---|---|---|
+    | touch80_rank_fast | 2.9 / −13.5 / −15.8 | −0.5 / −7.7 / 0.6 | −7.6 (51) |
+    | touch80_rank_swing | −10.2 / −10.1 / −15.2 | 0.4 / −4.5 / −3.5 | −7.6 (18) |
+    | touch80_p97_fast | −3.4 / −12.3 / −18.1 | 2.2 / −0.9 / 11.0 | +12.3 (33) |
+    | touch80_p97_swing | −10.5 / 1.6 / −18.8 | 5.0 / −1.1 / 5.7 | +9.7 (14) |
+    | unwind80_rank_fast | 9.8 / 6.7 / 6.8 | −8.4 / 2.0 / 0.2 | −6.3 (21) |
+    | unwind80_rank_swing | −10.1 / 13.3 / 3.2 | −13.5 / 6.5 / 4.6 | −2.4 (14) |
+    | unwind80_p97_fast | 2.3 / 8.6 / −3.9 | 7.2 / 4.8 / 5.9 | +17.9 (16) |
+    | unwind80_p97_swing | −7.2 / 6.8 / −8.5 | 6.1 / 2.7 / 1.0 | +9.9 (9) |
+
+  - **The index ranking flips:** IS rank > p97, OOS p97 > rank (all 4 p97 sets positive, all 4 rank sets negative). A choice that flips out of sample = the rank/p97 difference is noise at these sample sizes, not an edge.
+  - unwind80_p97_fast positive on all 3 OOS (Sharpe 1.11 / 0.84 / 1.10) but 16 trades, and IS was weak (RB −3.9R). Choosing it now = choosing on OOS.
+  - Hypothesis (not promoted): `unwind80_p97_fast` as a live paper-tracking candidate (Nov-2026 →), the only clean test left.
+  - **Why the flip (17-12-2026, diagnosis after the reveal, hypothesis only):** rank and p97 unwinds are mostly *different trades* (IS 12 shared of 127, OOS 1 of 36), so the IS/OOS gap is two small separate samples (IS gap ≈ 0.9σ = noise, OOS ≈ 2σ before the 8-set / correlated-ticker haircut). Mechanics: p97 = 80 sits at rank ≈ 85, so p97 fires **early** in an unwind (median signal: book −28…−35% from 20d peak, rank 83–86); rank fires **late** (IS −26%, OOS **−43%** from peak, −20% in 5d → most forced flow already done). 2022–24 vol made unwinds faster (vol targeting cuts size quicker; CL |rank| ≥ 80 on 1% of 2022 days vs 38–47% in 2017/2021), so "late" = too late. Testable ex ante: a trigger on book drawdown from peak / ladder flow (idea C), pre-registered on a new set.
+- **Status:** back to **idea**. Not promoted. No re-tuning on OOS; any variant (e.g. short-only, ladder trigger C) = new pre-registered set.
+
+#### 2.7b CTA band trend: `cta/band50_90_rank_{fast,swing}` (owner, 17-12-2026)
+- **Thesis:** ride the CTA build-up, step out before the crowd is full (mirror of the fade).
+- **Rule:** enter on the cross up through +50 (prev < 50 ≤ today < 90; mirror −50). Hold until rank ≥ +90 (FLIP) or TP / SL / MAXHOLD. **No exit** when rank falls back below 50. Re-arm only on a fresh cross (90 → 70 or an SL at 70: no re-entry; 70 → 45 → 55: entry). Rank only (rank vs p97 = noise, 2.7). Exits: `fast` and `swing`.
+- **Engine:** signals carry `signal` = entry event and `hold` = state; with `hold` present the engine FLIP-exits on hold and never re-enters without a new event (`backtest/engine.py`; strategies without `hold` unchanged, regression checked on cta/unwind80_rank_fast).
+- **Caveats on record:** designed after the 2022–24 reveal of this family → **OOS not clean**, live tracking is the real test. Overlaps `tf` (sign of the index = sign of a 20–250d tsmom blend); the new part is the exit before crowding.
+- **IS (Apr-2017 – 2021), pooled CL/HO/RB:**
+
+    | set | net_R CL / HO / RB | Sharpe CL / HO / RB | trades | sum R | hit | t |
+    |---|---|---|---|---|---|---|
+    | band50_90_rank_fast | 14.2 / 17.0 / 6.4 | 0.57 / 0.72 / 0.21 | 99 | +37.6 | 63% | 2.1 |
+    | band50_90_rank_swing | 9.8 / 27.4 / −5.1 | 0.28 / 0.78 / −0.12 | 71 | +32.0 | 61% | 1.2 |
+  - fast by entry year: 2017 20.3 · 2018 8.5 · 2019 4.7 · 2020 0.1 · 2021 4.1 (not 2020-driven, unlike tf; 2017 = 54%). Both sides positive (long +20.8R / 61, short +16.8R / 38). Ex-top5 +19.6R. Only 4/99 exits at 90 (FLIP): with fast, the 10d max hold ends most trades before 90.
+  - swing: 2019 −17.0R, ex-top5 +10.2R → weaker, lumpier.
+- **Cross variant `cross50_rank_{fast,swing}` (owner, 17-12-2026, added before the band run on the owner's side):** same ±50 cross entry, no ±90 exit, exit when the index falls back through ±50 (45 → 50 enter, 47 exit) or TP / SL / MAXHOLD. Config: `exit_at: null, exit_back: true`.
+
+    | set | net_R CL / HO / RB | trades | sum R | hit | t | avg days | ex-top5 | by year 17 / 18 / 19 / 20 / 21 |
+    |---|---|---|---|---|---|---|---|---|
+    | band50_90_rank_fast | 14.2 / 17.0 / 6.4 | 99 | +37.6 | 63% | 2.1 | 6.5 | +19.6 | 20.3 / 8.5 / 4.7 / 0.1 / 4.1 |
+    | band50_90_rank_swing | 9.8 / 27.4 / −5.1 | 71 | +32.0 | 61% | 1.2 | 18.2 | +10.2 | 28.3 / 20.1 / −17.0 / 3.7 / −3.0 |
+    | cross50_rank_fast | 4.0 / 23.5 / 8.9 | 147 | +36.2 | 54% | 2.2 | 3.8 | +19.5 | 30.5 / 3.8 / −5.8 / −1.3 / 9.0 |
+    | cross50_rank_swing | 9.4 / 30.7 / 14.4 | 147 | +54.3 | 46% | 2.5 | 6.4 | +33.5 | 29.5 / 7.2 / −6.5 / 9.7 / 14.4 |
+  - All 4 positive pooled; 11/12 ticker cells positive. 2017 (Apr–Dec) carries 30–80% of every set. HO strongest everywhere.
+  - Multiple testing: 4 band/cross sets on top of the 8 fade sets, all designed after the family's OOS reveal → treat t ≈ 2–2.5 as "interesting", not proven.
+- **Entry level check (17-12-2026, IS only, diagnostic runs on copies, not saved as sets):**
+  - Response curve: signed move (CTA side) from the t+1 settle over 10d, VaR units, by |rank| bucket, pooled: 0–20 +0.16 · 20–40 +0.14 · 40–60 +0.32 · 60–80 +0.21 · 80–100 +0.17. **Every bucket positive** → the edge is mostly the *sign* of the CTA book (trend), not its level. Per ticker the best bucket differs (CL 80–100, HO 40–60, RB 80–100) → no common shape.
+  - Entry grid (sum R pooled / t):
+
+    | enter | cross fast | cross swing | band fast | band swing |
+    |---|---|---|---|---|
+    | 30 | 36.9 / 2.1 | 34.1 / 1.4 | 12.6 / 0.7 | 29.7 / 1.2 |
+    | 40 | 26.0 / 1.4 | 29.7 / 1.3 | 21.0 / 1.2 | 24.8 / 1.0 |
+    | 50 | 36.2 / 2.2 | **54.3 / 2.5** | 37.6 / 2.1 | 32.0 / 1.2 |
+    | 60 | 35.4 / 2.2 | 37.9 / 1.9 | 31.3 / 1.8 | 24.3 / 0.9 |
+    | 70 | 33.6 / 2.2 | 29.1 / 1.5 | 0.3 / 0.0 | −5.6 / −0.2 |
+  - **cross fast = plateau** (26–37R at every level): the level barely matters → robust. **cross swing 50 = a peak** (neighbours 30–38R): expect ~35R, not 54. band needs room to 90: dies at 70.
+  - Decision: keep **50** as an a-priori anchor (rank is a percentile → 50 = "book above its median size of the last year"), not as an optimum. No walk-forward threshold: with per-ticker shapes this different it would chase noise.
+- **Status:** IS done, OOS not revealed (owner's call). Most robust candidate: `cross50_rank_fast`.
+
+#### 2.7c CTA flow: `cta/flow0_z1_fast`, `cta/flowpast3_z1_fast` (owner, 17-12-2026)
+- **Thesis:** ride the CTA flow. Main: **ladder k = 0 flow** = pos tomorrow at an unchanged settle − pos today (anchors and vol windows rolling), known at the close of t. Control: **past flow** pos_t − pos_{t−3} (≈ momentum; CL Δpos vs same-day move corr 0.70).
+- **Why it looked promising:** CL IS, k = 0 flow vs the real next-day Δpos corr 0.50, median |k0| / |actual| = 0.54 → about half of tomorrow's CTA flow is mechanical and known tonight.
+- **Rule:** z = flow / trailing 252d std (incl. t, full window); +1 if z > 1, −1 if z < −1, else 0 (state). Entry next settle, `fast` exit. Config `entry: flow, flow: ladder0 | past`.
+- **IS (Apr-2017 – 2021):**
+
+    | set | net_R CL / HO / RB | Sharpe CL / HO / RB | trades |
+    |---|---|---|---|
+    | flow0_z1_fast | −20.0 / −11.0 / −16.4 | −0.47 / −0.23 / −0.36 | 270 |
+    | flowpast3_z1_fast | −1.1 / 6.9 / 6.5 | −0.03 / 0.15 / 0.14 | 263 |
+  - **Not a timing problem:** mean signed move in VaR units when |z| > 1 is ≈ 0 already on the flow day itself (t → t+1: CL −0.03, HO 0.00, RB 0.00) and slightly negative after (t+1 → t+2: −0.06 / −0.02 / −0.04). The predictable flow does not show up in settle-to-settle prices: either priced in (everyone runs the same model) or too small vs other flows.
+  - The negative sign is consistent on 3/3 but small; flipping it now would be choosing on IS results → not done.
+- **Status:** rejected on IS (main). Control ≈ weak momentum, not pursued.
+
+#### 2.7d CTA persistence: `cta/persist{3of3,4of5,7of10}_{fast,swing}` (owner, 17-12-2026)
+- **Thesis:** follow CTAs while they *keep adding* on their side (consistency of flow, not size).
+- **Rule:** dpos = pos_t − pos_{t−1}. Long when dpos > 0 on ≥ k of the last n days **and pos > 0** (new longs, not short covering); short mirror. Entry event when the condition turns on; exits = profile only; no re-entry until it turns off and on. (n, k) fixed a priori: 3/3, 4/5, 7/10.
+- **IS (Apr-2017 – 2021), sum R pooled:**
+
+    | set | CL / HO / RB | sum R | trades | hit | t | ex-top5 | long / short | by year 17 / 18 / 19 / 20 / 21 |
+    |---|---|---|---|---|---|---|---|---|
+    | persist3of3_fast | 20.0 / −12.6 / 5.1 | +12.6 | 227 | 55% | 0.5 | −3.8 | 9.5 / 3.1 | 19.3 / 9.6 / −14.9 / −2.3 / 0.9 |
+    | persist4of5_fast | 8.6 / −7.1 / 17.8 | +19.4 | 208 | 57% | 0.8 | +2.4 | 20.2 / −0.8 | 24.5 / 1.8 / −21.5 / 11.9 / 2.7 |
+    | persist7of10_fast | 21.1 / −7.0 / 13.5 | +27.6 | 159 | 60% | 1.2 | +13.1 | 22.4 / 5.1 | 18.5 / −12.8 / −0.9 / 10.8 / 12.0 |
+    | persist3of3_swing | 6.0 / −23.5 / −3.4 | −20.9 | 109 | 49% | −0.6 | −44.8 | −3.8 / −17.1 | 6.3 / −12.2 / −23.9 / 7.6 / 1.3 |
+    | persist4of5_swing | 37.3 / 0.6 / 31.8 | +69.7 | 99 | 61% | 2.0 | +46.0 | 52.1 / 17.6 | 27.2 / −8.4 / −9.9 / 30.3 / 30.5 |
+    | persist7of10_swing | 20.2 / 8.5 / 44.1 | +72.8 | 84 | 63% | 2.3 | +48.7 | 71.7 / 1.1 | 13.7 / 12.1 / −7.1 / 21.3 / 32.7 |
+  - Longer windows better on both exits (3/3 noise; 4/5 ≈ 7/10 on swing → plateau). Swing beats fast. Not tail-driven (ex-top5 ≈ +46–49R).
+  - Caveats: long side carries it (2020 rebound, 2021 bull); 2019 negative; HO weak here although strongest in band/cross.
+  - Not yet split into "price momentum" vs "vol compression" (dpos rises with both).
+- **Status:** IS done; candidates `persist4of5_swing`, `persist7of10_swing`. OOS not revealed.
+
+#### 2.7e CTA sign trend: `cta/sign_trend` (17-12-2026)
+- **Rule:** +1 while rank > 0, −1 while < 0 (always in), `trend` exit. = our own blended CTA trend signal (20/60/125/250d, vol-scaled), the "own CTA" option parked in MODELS.md §1.
+- **IS (Apr-2017 – 2021):** CL +35.5 / HO +48.8 / RB +27.1 = **+111.4R**, 153 trades, t ≈ 1.9; same window tf sma_20_50 +34.2R, tsmom_60 +57.3R. By year 16 / 19 / −39 / 50 / 65; hit 37%; **ex-top5 +6.3R**; longs +108.6R / shorts +2.8R → classic trend skew, same regime bet as tf/r2v. Treat as a replacement for the tf trend basket, not an addition.
+- **Status:** IS done, OOS not revealed.
+
+#### 2.7f Candidate list (17-12-2026)
+`cross50_rank_fast`, `cross50_rank_swing`, `sign_trend`, `persist4of5_swing`, `persist7of10_swing`. All designed after the 2022–24 reveal of this family → an OOS reveal is labelled contaminated; live paper tracking decides.
+- **Pre-reveal predictions (17-12-2026):** sign_trend passes on all 3; cross fast mixed (CL ≈ 0, HO below its 0.52 bar); cross swing positive, HO below bar; persist 4of5 positive, CL below bar; persist 7of10 positive, RB below bar. **Ticker pattern (owner's observation, IS: cross best on HO, persist best on CL; gaps ≈ 1.3σ):** predicted to hold OOS only if real: cross > persist on HO and persist > cross on CL.
+- **OOS verdict (revealed 17-12-2026, 2022 – Apr-24; 5 sets frozen). Rule: OOS net_R > 0 and Sharpe ≥ ½ IS.**
+
+    | set | OOS Sharpe CL / HO / RB | OOS net_R CL / HO / RB | pass | sum R of trades entered OOS (ex-top3) |
+    |---|---|---|---|---|
+    | cross50_rank_fast | 0.19 / 0.60 / −0.30 | 1.8 / 5.2 / −2.6 | CL, HO | +4.3 (−5.1) |
+    | cross50_rank_swing | 0.50 / 0.42 / −0.52 | 6.5 / 4.4 / −5.2 | CL | +5.6 (−7.6) |
+    | sign_trend | −0.07 / 0.60 / 0.41 | −2.0 / 25.7 / 14.3 | HO, RB* | **−22.1** (−32.7) |
+    | persist4of5_swing | 0.13 / −0.48 / 0.57 | 2.1 / −10.1 / 9.2 | RB | −2.8 (−17.3) |
+    | persist7of10_swing | −0.82 / 0.18 / −0.56 | −16.5 / 3.0 / −10.7 | HO | **−31.3** (−43.8) |
+  - *sign_trend HO/RB "pass" = one boundary trade each: long entered Dec-21 / Aug-21 (IS), held through the 2022 rally (HO +34R to Sep-22, RB +22R to Aug-22); the report books its 2022 PnL as OOS (pnl by valuedate). Trades **decided** OOS: −22R, shorts −19.6R.
+  - Predictions: sign_trend passes all 3 → **wrong**; persist positive → **wrong** (7of10 −31R). Ticker pattern: cross > persist on HO held, persist > cross on CL **failed** → noise.
+  - Even in the 2022–24 trend regime (all tf sets positive OOS), CTA-index trend rules made ≈ 0 on OOS decisions; cross sets small positive but ex-top3 negative.
+- **Status (17-12-2026):** no CTA-index strategy promoted. `cross50_rank_fast` (IS plateau, OOS slightly positive on CL/HO) = the only one worth live paper tracking. The CTA model stays as a **positioning gauge** (dashboard, morning note), not a signal.
 
 ## 3. Open questions
 1. Seasonality: ≥4/5 vs 5/5 → test both, pick on in-sample only.

@@ -4,6 +4,8 @@ Reads backtest outputs under data/sst/<source>/<T>/<strategy>/<param_set>/
 (signals, pnl, trades, params.yaml) and the radj price of the traded series.
 OOS rows are hidden unless the param_set has oos_revealed.yaml (written by
 the report with reveal_oos=True): see strategies/STRATEGIES.md, 1.8.
+Default view = survivors only (config/survivors.yaml), sample ALL; the
+"Show all strategies" toggle lists every run (OOS guard unchanged).
 """
 
 from pathlib import Path
@@ -16,7 +18,7 @@ import yaml
 from plotly.subplots import make_subplots
 
 from backtest.io import PX_DIRS
-from utils.paths import get_data_root, get_tickers_root
+from utils.paths import get_config_root, get_data_root, get_tickers_root
 
 
 EXIT_COLORS = {
@@ -61,6 +63,28 @@ def _load(path: Path) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame()
     return _read(str(path), path.stat().st_mtime)
+
+
+@st.cache_data(show_spinner=False)
+def _read_survivors(path_str: str, mtime: float) -> list[dict]:
+    with open(path_str, encoding="utf-8") as file:
+        return (yaml.safe_load(file) or {}).get("survivors") or []
+
+
+def _survivors() -> list[dict]:
+    """Entries of config/survivors.yaml ([] if the file is missing)."""
+    path = get_config_root() / "survivors.yaml"
+    if not path.exists():
+        return []
+    return _read_survivors(str(path), path.stat().st_mtime)
+
+
+def _survivor_entry(ticker: str, strategy: str, param_set: str) -> dict | None:
+    for entry in _survivors():
+        if (entry["strategy"] == strategy and entry["param_set"] == param_set
+                and ticker in entry["tickers"]):
+            return entry
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -279,21 +303,52 @@ def render_sst_results_section():
         st.info("No strategy results yet. Run `python -m runners.run_strategies`.")
         return
 
+    show_all = st.toggle(
+        "Show all strategies", value=False, key="sst_show_all",
+        help="Off: only survivors (config/survivors.yaml). On: every backtested run.",
+    )
+    survivors = [] if show_all else _survivors()
+
+    def keep(ticker_, strategy_=None, param_set_=None) -> bool:
+        """True if the selection matches at least one survivor (always True in show-all)."""
+        if show_all:
+            return True
+        return any(
+            ticker_ in e["tickers"]
+            and (strategy_ is None or e["strategy"] == strategy_)
+            and (param_set_ is None or e["param_set"] == param_set_)
+            for e in survivors
+        )
+
     c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
         source = st.selectbox("Source", sources, key="sst_source")
-    tickers = _subdirs(root / source)
+    tickers = [t for t in _subdirs(root / source) if keep(t)]
+    if not tickers:
+        st.info("No survivor results for this source yet. Switch on 'Show all strategies' "
+                "or run the survivors' backtests.")
+        return
     with c2:
         ticker = st.selectbox("Ticker", tickers, key="sst_ticker")
-    strategies = _subdirs(root / source / ticker)
+    strategies = [s for s in _subdirs(root / source / ticker) if keep(ticker, s)]
     with c3:
         strategy = st.selectbox("Strategy", strategies, key="sst_strategy")
-    param_sets = _subdirs(root / source / ticker / strategy) if strategy else []
+    param_sets = (
+        [p for p in _subdirs(root / source / ticker / strategy) if keep(ticker, strategy, p)]
+        if strategy else []
+    )
     with c4:
         param_set = st.selectbox("Param set", param_sets, key="sst_param_set")
     if not param_set:
         st.info("No param set found.")
         return
+
+    entry = _survivor_entry(ticker, strategy, param_set)
+    if entry:
+        note = f" · {entry['note']}" if entry.get("note") else ""
+        st.caption(
+            f"Survivor: **{entry['status']}** since {entry['since']} · {entry['ref']}{note}"
+        )
 
     run_dir = root / source / ticker / strategy / param_set
     datasets = sorted(p.stem for p in (run_dir / "pnl").glob("*.parquet"))
@@ -327,7 +382,11 @@ def render_sst_results_section():
         )
     with m2:
         sample_options = ["IS", "OOS", "ALL"] if revealed else ["IS"]
-        sample = st.radio("Sample", sample_options, horizontal=True, key="sst_sample")
+        default = "ALL" if (revealed and not show_all) else "IS"
+        sample = st.radio(
+            "Sample", sample_options, index=sample_options.index(default),
+            horizontal=True, key=f"sst_sample_{'all' if show_all else 'surv'}",
+        )
         if not revealed:
             st.caption("OOS hidden: not revealed yet (report with `reveal_oos=True` freezes this param set).")
 

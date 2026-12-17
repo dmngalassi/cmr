@@ -1,0 +1,16 @@
+# Strategies that survived the IS/OOS process (strategies/STRATEGIES.md).
+# Names only: params live in config/strategies.yaml (no duplication).
+# Survival is per ticker. The SST results dashboard shows only these by
+# default ("Show all strategies" toggle for everything else).
+# status: candidate = passed OOS (net_R > 0, Sharpe >= 1/2 IS)
+#         probation = passed but weak / thin
+#         tracking  = did not clearly pass, worth live paper tracking
+# Add / remove entries only with a STRATEGIES.md note (date, why).
+
+survivors:
+  - {strategy: r2v,      param_set: fast10_p80,        tickers: [CL, HO], status: candidate, since: 15-12-2026, ref: "STRATEGIES 2.1", note: "OOS driven by Q1-22 squeeze"}
+  - {strategy: r2v,      param_set: swing_p80,         tickers: [HO],     status: candidate, since: 15-12-2026, ref: "STRATEGIES 2.1", note: "IS hangs on 5 trades; OOS = Q1-22"}
+  - {strategy: tf,       param_set: sma_20_50,         tickers: [CL, HO], status: candidate, since: 16-12-2026, ref: "STRATEGIES 2.3", note: "same regime bet as r2v"}
+  - {strategy: mom,      param_set: macd_hist,         tickers: [CL, HO], status: candidate, since: 16-12-2026, ref: "STRATEGIES 2.3", note: "diversifier, not Q1-22 driven"}
+  - {strategy: inv_surp, param_set: dist_s8,           tickers: [HO],     status: probation, since: 16-12-2026, ref: "STRATEGIES 2.6", note: ""}
+  - {strategy: cta,      param_set: cross50_rank_fast, tickers: [CL, HO], status: tracking,  since: 17-12-2026, ref: "STRATEGIES 2.7f", note: "OOS slightly positive, ex-top3 negative"}
