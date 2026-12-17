@@ -150,5 +150,5 @@ runners/run_models.py  (python -m runners.run_models)
 | corr(rank, p97) | 0.95 | 0.97 | 0.97 |
 
 - CL 05-04-2024: rank 95 vs p97 79 (ladder −3σ / +3σ: rank 92 / 96, p97 57 / 94). Days since crowded: 0 on rank, 129 on p97 → the two disagree most in long one-sided trends.
-- **Choice rule (pre-registered):** strategies are backtested on both indices; the index is chosen on **IS only**, OOS revealed once for the winner (STRATEGIES.md §1.8). Dashboard: page toggle p97 / rank (default p97).
+- **Choice rule (pre-registered):** strategies are backtested on both indices; the index is chosen on **IS only**, OOS revealed once for the winner (STRATEGIES.md §1.8). Dashboard: page toggle rank / p97 (default rank, owner 17-12-2026).
 

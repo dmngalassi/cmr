@@ -25,7 +25,7 @@ from utils.paths import get_config_root
 CTA_TICKERS = [("CL", "WTI"), ("RB", "RBOB"), ("HO", "ULSD")]
 SOURCES = ["eia_historical", "live"]
 UNITS = ["pos", "lots", "% OI"]
-INDEX_KINDS = {"p97": "p97_index", "rank": "rank_index"}   # MODELS.md §1.9; both read with ±80
+INDEX_KINDS = {"rank": "rank_index", "p97": "p97_index"}   # MODELS.md §1.9; both read with ±80, first = default
 CROWDED = 80                       # |index| ≥ 80 = crowded (MODELS.md §1.3)
 LONG_FILL = "rgba(44, 160, 44, 0.12)"
 SHORT_FILL = "rgba(214, 39, 40, 0.12)"
@@ -375,7 +375,7 @@ def render_cta_controls() -> tuple[str, str | None, str]:
     return source, combo, kind
 
 
-def render_cta_cross_section(source: str, combo: str, kind: str = "p97"):
+def render_cta_cross_section(source: str, combo: str, kind: str = "rank"):
     """Viz E: CTA index of the whole complex on one chart."""
     st.header("Complex overview")
     frames = {t: _with_index(_try_load(source, t, combo, "index"), kind) for t, _ in CTA_TICKERS}
@@ -415,7 +415,7 @@ def render_cta_cross_section(source: str, combo: str, kind: str = "p97"):
     st.plotly_chart(fig, width="stretch")
 
 
-def render_cta_section(ticker: str, product_name: str, source: str, combo: str, kind: str = "p97"):
+def render_cta_section(ticker: str, product_name: str, source: str, combo: str, kind: str = "rank"):
     """One product tab: KPIs, trend chart, ladder + trigger levels, speeds, vol, model vs COT."""
     ix = _with_index(_try_load(source, ticker, combo, "index"), kind)
     if ix is None or ix.empty:
