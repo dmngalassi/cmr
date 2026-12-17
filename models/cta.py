@@ -11,12 +11,15 @@ Steps (per ticker, radj M1, daily):
                vol      = std of the last <vol_window> daily changes, lagged <vol_lag> days
                           (lag 0 = incl. today's move, lag 1 = up to yesterday's close)
                vol_used = max(vol, 0.5 * median of vol over 252 days)        -> 2x leverage cap
-    5. index = sign(pos) * percentile of |pos| vs last 252 |pos| (incl. today) -> -100..+100
+    5. two indices, both from pos (models/MODELS.md §1.9):
+               rank_index = sign(pos) * percentile of |pos| vs last 252 |pos| (incl. today) -> -100..+100
+               p97_index  = 100 * pos / q97(|pos| over the last 252 days, incl. today)         -> uncapped
 Ladder: append px_t + k * sigma60_t as tomorrow's settle (same price grid for every combo) and
 rerun 1-5: sigmas, vol (if lag 0), floor, lookback anchors and percentile window all roll one day.
 The ladder reads as FLOW: dpos = pos_scen - pos_t, dpos_pct = dpos / pos_t (unstable when pos_t ~ 0).
 
-Outputs (overwritten on re-run), one folder per combo:
+Outputs (overwritten on re-run), one folder per combo (index: rank_index, p97_index;
+ladder: rank_index_scen, p97_index_scen):
     data/models/cta/<source>/<ticker>/<combo>/index.parquet
     data/models/cta/<source>/<ticker>/<combo>/ladder.parquet
 
@@ -40,6 +43,7 @@ from utils.savers import save_formatted_parquet
 SIGMA_FILE_TOL = 0.001
 # Ladder self-check: scenario at the real next settle must equal the real next index.
 LADDER_CHECK_TOL = 1e-6
+RANK_COL = "rank_index"
 COMBO_KEYS = ["vol_window", "vol_lag", "sigma"]
 
 
@@ -72,20 +76,27 @@ def cta_dir(source: str, ticker: str, combo: str) -> Path:
     return get_data_root() / "models" / "cta" / source / ticker / combo
 
 
+def size_col(cfg: dict) -> str:
+    """Size-index column name from the quantile, e.g. 0.97 -> 'p97_index'."""
+    return f"p{round(100 * float(cfg['size_quantile']))}_index"
+
+
 def index_columns(cfg: dict) -> list[str]:
     lbs = cfg["lookbacks"]
     return (
         ["valuedate", "asof", "ticker", "combo", "matkey", "px", f"sigma{cfg['sigma_window']}"]
         + [f"t_{lb}" for lb in lbs]
         + [f"s_{lb}" for lb in lbs]
-        + ["S", "vol", "vol_floor", "vol_used", "pos", "index"]
+        + ["S", "vol", "vol_floor", "vol_used", "pos", RANK_COL, size_col(cfg)]
     )
 
 
-LADDER_COLUMNS = [
-    "valuedate", "asof", "ticker", "combo", "matkey", "k", "px_scen", "px_chg",
-    "S_scen", "vol_used_scen", "pos_scen", "dpos", "dpos_pct", "index_scen",
-]
+def ladder_columns(cfg: dict) -> list[str]:
+    return [
+        "valuedate", "asof", "ticker", "combo", "matkey", "k", "px_scen", "px_chg",
+        "S_scen", "vol_used_scen", "pos_scen", "dpos", "dpos_pct",
+        f"{RANK_COL}_scen", f"{size_col(cfg)}_scen",
+    ]
 
 
 def load_m1(ticker: str, cfg: dict) -> pd.DataFrame:
@@ -173,7 +184,11 @@ def compute_index(m1: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         if np.isnan(prev).any() or np.isnan(pos[i]):
             continue
         index[i] = _signed_pct_index(prev, pos[i:i + 1])[0]
-    out["index"] = index
+    out[RANK_COL] = index
+
+    # Step 5b: size index = pos as % of the q-quantile of |pos| over the window (incl. today).
+    q_abs = out["pos"].abs().rolling(win, min_periods=win).quantile(float(cfg["size_quantile"]))
+    out[size_col(cfg)] = (100.0 * out["pos"] / q_abs).where(out[RANK_COL].notna())
     return out
 
 
@@ -213,12 +228,14 @@ def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = Non
         vol_next = np.repeat(raw_vol_t[:, None], n_k, axis=1)
 
     pos = ix["pos"].to_numpy()
-    index_t = ix["index"].to_numpy()
+    index_t = ix[RANK_COL].to_numpy()
+    q = float(cfg["size_quantile"])
     floor_w = cfg["vol_floor_window"]
     win = cfg["index_window"]
     frac = cfg["vol_floor_frac"]
 
     index_s = np.full_like(x, np.nan)
+    size_s = np.full_like(x, np.nan)
     pos_s = np.full_like(x, np.nan)
     vol_used_s = np.full_like(x, np.nan)
     start = max(floor_w, win) - 2
@@ -234,6 +251,8 @@ def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = Non
         vol_used_s[i] = np.fmax(vol_next[i], floor_s)
         pos_s[i] = S_s[i] / vol_used_s[i]
         index_s[i] = _signed_pct_index(prev_pos, pos_s[i])
+        stacked_pos = np.concatenate([np.tile(np.abs(prev_pos), (n_k, 1)), np.abs(pos_s[i])[:, None]], axis=1)
+        size_s[i] = 100.0 * pos_s[i] / np.quantile(stacked_pos, q, axis=1)
 
     valid = ~np.isnan(index_s[:, 0])
     rows = np.repeat(np.flatnonzero(valid), n_k)
@@ -250,7 +269,8 @@ def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = Non
         "pos_scen": pos_s[rows, kk],
         "dpos": pos_s[rows, kk] - pos[rows],                       # flow, in pos units
         "dpos_pct": 100.0 * (pos_s[rows, kk] / pos[rows] - 1.0),    # flow, % of today's pos
-        "index_scen": index_s[rows, kk],
+        f"{RANK_COL}_scen": index_s[rows, kk],
+        f"{size_col(cfg)}_scen": size_s[rows, kk],
     })
 
 
@@ -268,17 +288,18 @@ def check_sigma_vs_file(ticker: str, ix: pd.DataFrame, cfg: dict) -> float:
 
 
 def check_ladder_consistency(ix: pd.DataFrame, cfg: dict) -> float:
-    """Scenario at the REAL next settle must reproduce the real next-day index."""
+    """Scenario at the REAL next settle must reproduce the real next-day indices (rank and size)."""
     px_next = ix["px"].shift(-1).to_numpy()[:, None]
     lad = compute_ladder(ix, cfg, px_next=px_next)
-    nxt = ix[["_date", "index"]].copy()
-    nxt["_date"] = nxt["_date"].shift(1)            # index of t+1 aligned on t
-    merged = lad.merge(nxt.rename(columns={"index": "index_next"}), on="_date").dropna(
-        subset=["index_scen", "index_next"]
-    )
-    max_diff = float((merged["index_scen"] - merged["index_next"]).abs().max())
-    if max_diff > LADDER_CHECK_TOL:
-        raise ValueError(f"Ladder self-check failed ({cfg['combo']}): max diff {max_diff:.2e}")
+    max_diff = 0.0
+    for col in (RANK_COL, size_col(cfg)):
+        nxt = ix[["_date", col]].copy()
+        nxt["_date"] = nxt["_date"].shift(1)        # value of t+1 aligned on t
+        merged = lad.merge(nxt.rename(columns={col: "next"}), on="_date").dropna(subset=[f"{col}_scen", "next"])
+        diff = float((merged[f"{col}_scen"] - merged["next"]).abs().max())
+        if diff > LADDER_CHECK_TOL:
+            raise ValueError(f"Ladder self-check failed ({cfg['combo']}, {col}): max diff {diff:.2e}")
+        max_diff = max(max_diff, diff)
     return max_diff
 
 
@@ -319,13 +340,14 @@ def run_cta(source: str | None = None, tickers: list[str] | None = None,
             lad_diff = check_ladder_consistency(ix, ccfg)
             ladder = compute_ladder(ix, ccfg)
 
-            index_out = ix.dropna(subset=["index"]).rename(columns={"sigma": f"sigma{ccfg['sigma_window']}"})
+            index_out = ix.dropna(subset=[RANK_COL]).rename(columns={"sigma": f"sigma{ccfg['sigma_window']}"})
             index_out = _finalise(index_out, ticker, combo, asof, idx_cols, ["_date"])
-            ladder_out = _finalise(ladder, ticker, combo, asof, LADDER_COLUMNS, ["_date", "k"])
+            lad_cols = ladder_columns(ccfg)
+            ladder_out = _finalise(ladder, ticker, combo, asof, lad_cols, ["_date", "k"])
 
             out_dir = cta_dir(ccfg["source"], ticker, combo)
             save_formatted_parquet(index_out, out_dir / "index.parquet", idx_cols)
-            save_formatted_parquet(ladder_out, out_dir / "ladder.parquet", LADDER_COLUMNS)
+            save_formatted_parquet(ladder_out, out_dir / "ladder.parquet", lad_cols)
 
             print(
                 f"{ticker} {combo}: index {len(index_out):,} rows from {index_out['valuedate'].iloc[-1]}, "

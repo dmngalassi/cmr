@@ -1,6 +1,6 @@
 # CMR market-state models
 
-Status: **DRAFT v0.9 (17-12-2026)**: §1.7 rolling COT scale K (lots, % OI) + dashboard Money Flow → CTA. v0.8: §1.0 summary of the chosen model and why; sections reordered. v0.7: COT validation done, default combo = `vol60_lag1_sigL` (§1.5). v0.6: 12 combos computed, one folder each (`config/models.yaml` cta.combos); CFTC COT fetcher added. v0.5: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
+Status: **DRAFT v1.0 (17-12-2026)**: §1.9 two indices (rank_index + p97_index), chosen by backtest on IS only. v0.9: §1.7 rolling COT scale K (lots, % OI) + dashboard Money Flow → CTA. v0.8: §1.0 summary of the chosen model and why; sections reordered. v0.7: COT validation done, default combo = `vol60_lag1_sigL` (§1.5). v0.6: 12 combos computed, one folder each (`config/models.yaml` cta.combos); CFTC COT fetcher added. v0.5: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
 
 A **model** estimates a market state (who holds what, fair value, balance...). It is calibrated (e.g. vs COT), not traded. **Strategies** that trade on a model live in `strategies/STRATEGIES.md` and follow the IS/OOS freeze rules there.
 
@@ -132,3 +132,23 @@ runners/run_models.py  (python -m runners.run_models)
 
 ### 1.8 Dashboard (Money Flow → CTA, 17-12-2026)
 `dashboard/pages/flow/cta.py` → `dash_utils/cta_sections.py`. Page controls: price tree (eia_historical default) + combo. Complex overview (E: CL/RB/HO index on one chart). Tabs WTI · RBOB · ULSD: KPI row (index, Δ5d, book in pos/lots/% OI, S, sizing vol vs floor, days since |index| ≥ 80) · 4-panel trend chart (radj M1 + SMA20/50 shaded when |index| ≥ 80, index, RSI14, MACD) · ladder for any date (bars = flow in the chosen unit, line = index_scen, realised next settle marked) · trigger levels (A: pivot dpos = 0, book flip, index ±80, interpolated on the rungs) · trend speeds s_L (B) · sizing vol vs floor (C) · COT MM vs pos × K with rolling R² and K (D).
+
+### 1.9 Two indices: rank_index and p97_index (owner, 17-12-2026)
+- **Problem:** the rank compresses at the extremes. CL 05-04-2024: the book moves −28% / +20% across ±3σ but the rank only 92 → 96, so the index can't show how big the book is versus its peak.
+- **Alternatives rejected:** % of 1y max |pos| (one spike day sets the scale for a year: max is a median 22% and up to 40–50% above p95, and it jumps when the max rolls out); separate max long / max short (the minority side's extreme is < 25% of the majority's on 22–36% of days → a tiny first short prints −100, same flaw as the v0.2 split distributions); p99 (≈ 3rd largest day, behaves like the max).
+- **Kept both** (`config/models.yaml` → `cta.size_quantile: 0.97`), same 252d window incl. today, pooled long + short:
+  - `rank_index` = sign(pos) × percentile of |pos| (the v0.2 index, renamed): uniform, stable base rates.
+  - `p97_index` = 100 × pos / q97(|pos|), **uncapped**: linear in the book, robust to one spike (≈ 8 days set q97). > 100 = bigger than the usual extreme of the year.
+- Ladder: `rank_index_scen`, `p97_index_scen` (scenario pos included in the window); self-check covers both.
+- Same crowded threshold ±80 for both. First run (06-04-2017 → 05-04-2024, % of days):
+
+| | CL | HO | RB |
+|---|---|---|---|
+| rank ≥ +80 / ≤ −80 | 13.6 / 8.4 | 14.1 / 8.1 | 17.3 / 4.3 |
+| p97 ≥ +80 / ≤ −80 | 8.4 / 4.7 | 9.7 / 6.4 | 9.3 / 1.8 |
+| p97 \|x\| > 100 · min / max | 6.2 · −149 / +187 | 6.5 · −189 / +140 | 6.4 · −160 / +157 |
+| corr(rank, p97) | 0.95 | 0.97 | 0.97 |
+
+- CL 05-04-2024: rank 95 vs p97 79 (ladder −3σ / +3σ: rank 92 / 96, p97 57 / 94). Days since crowded: 0 on rank, 129 on p97 → the two disagree most in long one-sided trends.
+- **Choice rule (pre-registered):** strategies are backtested on both indices; the index is chosen on **IS only**, OOS revealed once for the winner (STRATEGIES.md §1.8). Dashboard: page toggle p97 / rank (default p97).
+

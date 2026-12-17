@@ -10,7 +10,9 @@ cta:
   squash_divisor: 2.0             # step 2: s = tanh(t / divisor)
   vol_floor_frac: 0.5             # step 4: vol_used = max(vol, frac * median vol)
   vol_floor_window: 252           #         median window (incl. today) -> 2x leverage cap
-  index_window: 252               # step 5: sign(pos) * percentile of |pos| vs last 252 |pos| (incl. today)
+  index_window: 252               # step 5: window of both indices (incl. today)
+                                  #   rank_index = sign(pos) * percentile of |pos| vs last 252 |pos|
+  size_quantile: 0.97             #   p97_index  = 100 * pos / q97(|pos| over 252d), uncapped (MODELS.md §1.9)
   ladder:                         # 1-day scenarios: px_scen = px + k * sigma60
     k_min: -3.0
     k_max: 3.0

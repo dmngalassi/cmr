@@ -10,11 +10,11 @@ from dash_utils.cta_sections import (
 
 st.title("CTA positioning")
 
-source, combo = render_cta_controls()
+source, combo, index_kind = render_cta_controls()
 
 if combo is not None:
-    render_cta_cross_section(source, combo)
+    render_cta_cross_section(source, combo, index_kind)
 
     for tab, (ticker, product_name) in zip(st.tabs([name for _, name in CTA_TICKERS]), CTA_TICKERS):
         with tab:
-            render_cta_section(ticker, product_name, source, combo)
+            render_cta_section(ticker, product_name, source, combo, index_kind)

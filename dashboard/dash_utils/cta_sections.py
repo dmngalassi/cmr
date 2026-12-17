@@ -25,6 +25,7 @@ from utils.paths import get_config_root
 CTA_TICKERS = [("CL", "WTI"), ("RB", "RBOB"), ("HO", "ULSD")]
 SOURCES = ["eia_historical", "live"]
 UNITS = ["pos", "lots", "% OI"]
+INDEX_KINDS = {"p97": "p97_index", "rank": "rank_index"}   # MODELS.md §1.9; both read with ±80
 CROWDED = 80                       # |index| ≥ 80 = crowded (MODELS.md §1.3)
 LONG_FILL = "rgba(44, 160, 44, 0.12)"
 SHORT_FILL = "rgba(214, 39, 40, 0.12)"
@@ -48,6 +49,34 @@ def _try_load(source, ticker, combo, table):
         return load_cta(source, ticker, combo, table)
     except FileNotFoundError:
         return None
+
+
+def _with_index(df: pd.DataFrame | None, kind: str) -> pd.DataFrame | None:
+    """Copy of an index/ladder table with the chosen index aliased to 'index' / 'index_scen'.
+
+    Files written before the dual index (single 'index' column = rank) still load as rank.
+    Returns None when the chosen index is missing (re-run models.cta).
+    """
+    if df is None:
+        return None
+    col = INDEX_KINDS[kind]
+    out = df.copy()
+    for suffix, alias in (("", "index"), ("_scen", "index_scen")):
+        if f"{col}{suffix}" in out.columns:
+            out[alias] = out[f"{col}{suffix}"]
+        elif kind == "rank" and alias in out.columns:
+            pass                                   # legacy file: 'index' is the rank
+        elif alias in out.columns or f"rank_index{suffix}" in out.columns:
+            return None                            # file has another index but not the chosen one
+    return out
+
+
+def _index_range(values, pad: float = 5.0) -> list[float]:
+    """Y range that always shows ±100 and stretches when p97 goes beyond it."""
+    v = pd.Series(values).dropna()
+    lo = min(-105.0, v.min() - pad) if len(v) else -105.0
+    hi = max(105.0, v.max() + pad) if len(v) else 105.0
+    return [lo, hi]
 
 
 def _m1(ticker, source, indicator, parameter, component=None):
@@ -188,7 +217,7 @@ def _chart_trend(ix, sma20, sma50, rsi, macd, title, uom, asof):
     fig = make_subplots(
         rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.03,
         row_heights=[0.42, 0.2, 0.16, 0.22],
-        subplot_titles=("radj M1 + SMA20/50 (shaded: |index| ≥ 80)", "CTA index", "RSI14", "MACD 12/26/9"),
+        subplot_titles=("radj M1 + SMA20/50 (shaded: |index| ≥ 80)", "CTA index (± 80 = crowded)", "RSI14", "MACD 12/26/9"),
     )
     fig.add_trace(go.Scatter(x=ix["valuedate"], y=ix["px"], name="radj M1", line=dict(color="#1f77b4")), 1, 1)
     for data, name, dash in ((sma20, "SMA20", "dash"), (sma50, "SMA50", "dot")):
@@ -223,7 +252,7 @@ def _chart_trend(ix, sma20, sma50, rsi, macd, title, uom, asof):
 
     fig.add_vline(x=asof, line_dash="dot", line_color=GREY, row="all", col=1)
     fig.update_yaxes(title_text=uom, row=1, col=1)
-    fig.update_yaxes(range=[-105, 105], row=2, col=1)
+    fig.update_yaxes(range=_index_range(ix["index"]), row=2, col=1)
     fig.update_yaxes(range=[0, 100], row=3, col=1)
     fig.update_layout(title=title, height=920, hovermode="x unified", bargap=0,
                       margin=dict(b=90),
@@ -243,14 +272,17 @@ def _chart_ladder(lad, unit, px_today, px_next, title, uom):
                        "<br>Δpos %{customdata[1]:+.1f}%<br>index %{customdata[2]:.0f}<extra></extra>"),
     ), secondary_y=False)
     fig.add_trace(go.Scatter(x=lad["px_scen"], y=lad["index_scen"], name="index if settle = px",
-                             mode="lines+markers", line=dict(color="#111111", width=1)), secondary_y=True)
+                             mode="lines+markers", line=dict(color="#7B89F1", width=1)), secondary_y=True)
     fig.add_vline(x=px_today, line_dash="dash", line_color=GREY,
                   annotation_text=f"today {px_today:.2f}", annotation_position="top left")
     if px_next is not None:
         fig.add_vline(x=px_next, line_dash="dot", line_color="#9467bd",
                       annotation_text=f"next settle {px_next:.2f}", annotation_position="top right")
     fig.update_yaxes(title_text=f"flow ({unit})", secondary_y=False)
-    fig.update_yaxes(title_text="index", range=[-105, 105], secondary_y=True, showgrid=False)
+    idx = lad["index_scen"].dropna()
+    pad = max(3.0, 0.15 * (idx.max() - idx.min())) if len(idx) else 5.0
+    fig.update_yaxes(title_text="index", secondary_y=True, showgrid=False,
+                     range=[idx.min() - pad, idx.max() + pad] if len(idx) else None)
     fig.update_xaxes(title_text=f"tomorrow's settle ({uom})")
     fig.update_layout(title=title, height=430, hovermode="x unified",
                       legend=dict(orientation="h", y=1.1, x=0))
@@ -322,27 +354,31 @@ def _chart_vs_cot(k, unit, title):
 # Sections
 # ---------------------------------------------------------------------------
 
-def render_cta_controls() -> tuple[str, str | None]:
-    """Page-level price tree + combo. Returns (source, combo)."""
-    source_col, combo_col = st.columns([1, 1])
+def render_cta_controls() -> tuple[str, str | None, str]:
+    """Page-level price tree, combo and index definition. Returns (source, combo, index_kind)."""
+    source_col, combo_col, index_col = st.columns([1, 1, 1])
+    with index_col:
+        kind = st.radio("Index", list(INDEX_KINDS), index=0, horizontal=True, key="cta_index_kind",
+                        help="p97: pos as % of the 97th percentile of |pos| over 1y (size, uncapped). "
+                             "rank: percentile of |pos| over 1y (−100…+100). Crowded = ±80 for both.")
     with source_col:
         source = st.radio("Price tree", SOURCES, index=0, horizontal=True, key="cta_source",
                           help="eia_historical ends 05-04-2024; live holds only recent days until the gap is filled.")
     combos = sorted(set().union(*(list_cta_combos(source, t) for t, _ in CTA_TICKERS)))
     if not combos:
         st.info(f"No CTA outputs under data/models/cta/{source}/. Run `python -m runners.run_models`.")
-        return source, None
+        return source, None, kind
     default = _default_combo()
     with combo_col:
         combo = st.selectbox("Model combo", combos,
                              index=combos.index(default) if default in combos else 0, key="cta_combo")
-    return source, combo
+    return source, combo, kind
 
 
-def render_cta_cross_section(source: str, combo: str):
+def render_cta_cross_section(source: str, combo: str, kind: str = "p97"):
     """Viz E: CTA index of the whole complex on one chart."""
     st.header("Complex overview")
-    frames = {t: _try_load(source, t, combo, "index") for t, _ in CTA_TICKERS}
+    frames = {t: _with_index(_try_load(source, t, combo, "index"), kind) for t, _ in CTA_TICKERS}
     frames = {t: f for t, f in frames.items() if f is not None and not f.empty}
     if not frames:
         st.info("No CTA index for this source/combo.")
@@ -373,18 +409,19 @@ def render_cta_cross_section(source: str, combo: str):
                                  line=dict(color=TICKER_COLORS[ticker], width=1.4)))
     for level, color in ((CROWDED, GREEN), (-CROWDED, RED), (0, GREY)):
         fig.add_hline(y=level, line_dash="dash", line_color=color, line_width=1)
-    fig.update_layout(title="CTA index: WTI vs RBOB vs ULSD", height=360, hovermode="x unified",
-                      yaxis=dict(range=[-105, 105]), legend=dict(orientation="h", y=1.12, x=0))
+    shown = pd.concat([f["index"] for f in frames.values()])
+    fig.update_layout(title=f"CTA {kind} index: WTI vs RBOB vs ULSD", height=360, hovermode="x unified",
+                      yaxis=dict(range=_index_range(shown)), legend=dict(orientation="h", y=1.12, x=0))
     st.plotly_chart(fig, width="stretch")
 
 
-def render_cta_section(ticker: str, product_name: str, source: str, combo: str):
+def render_cta_section(ticker: str, product_name: str, source: str, combo: str, kind: str = "p97"):
     """One product tab: KPIs, trend chart, ladder + trigger levels, speeds, vol, model vs COT."""
-    ix = _try_load(source, ticker, combo, "index")
+    ix = _with_index(_try_load(source, ticker, combo, "index"), kind)
     if ix is None or ix.empty:
-        st.info(f"No CTA index for {ticker} ({source}, {combo}).")
+        st.info(f"No CTA {kind} index for {ticker} ({source}, {combo}): re-run `python -m models.cta`.")
         return
-    ladder = _try_load(source, ticker, combo, "ladder")
+    ladder = _with_index(_try_load(source, ticker, combo, "ladder"), kind)
     k = _try_load(source, ticker, combo, "k")
     uom = _price_uom(ticker, source)
     ix = _with_k(ix, k)
@@ -425,7 +462,7 @@ def render_cta_section(ticker: str, product_name: str, source: str, combo: str):
         pivots = crossings(ladder[ladder["valuedate"] == asof], "dpos", 0.0)
 
     r1 = st.columns(4)
-    r1[0].metric("CTA index", f"{row['index']:+.0f}", delta=f"{row['index'] - prev1['index']:+.0f} 1d")
+    r1[0].metric(f"CTA index ({kind})", f"{row['index']:+.0f}", delta=f"{row['index'] - prev1['index']:+.0f} 1d")
     r1[1].metric("Index Δ 5d", f"{row['index'] - prev5['index']:+.0f}")
     r1[2].metric("Sizing vol", f"{row['vol_used']:.3f}",
                  delta="floor binding" if floor_binding else "above floor", delta_color="off")
