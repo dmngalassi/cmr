@@ -11,15 +11,17 @@ from time import perf_counter
 
 from fetchers.cot.fetch_cftc_cot import run_fetch_cftc_cot
 from models.cta import run_cta
+from models.cta_k import run_cta_k
 
 
 MODEL_RUNNERS = {
     "cot": run_fetch_cftc_cot,   # data: CFTC COT (validation target for cta), tickers from config/cot.yaml
     "cta": run_cta,
+    "cta_k": run_cta_k,  # rolling COT scale K (needs cot + cta outputs)
 }
 
 # Run by default, in this order.
-MODELS_TO_RUN = ["cot", "cta"]
+MODELS_TO_RUN = ["cot", "cta", "cta_k"]
 
 
 def run_models(

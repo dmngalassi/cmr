@@ -48,6 +48,13 @@ def get_pages():
                 icon=":material/flag:",
             ),
         ],
+        "Money Flow": [
+            st.Page(
+                "pages/flow/cta.py",
+                title="CTA",
+                icon=":material/trending_up:",
+            ),
+        ],
         "SST": [
             st.Page(
                 "pages/sst/sst_results.py",
@@ -55,4 +62,4 @@ def get_pages():
                 icon=":material/query_stats:",
             ),
         ],
-    }
+    }

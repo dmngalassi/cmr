@@ -15,6 +15,12 @@ cta:
     k_min: -3.0
     k_max: 3.0
     k_step: 0.5
+  k:                              # rolling COT scale K = contracts per unit pos (models/MODELS.md §1.7)
+    cot_exchange: TOTAL           # CL = NYMEX + ICE
+    window_weeks: 104             # trailing fit window (2y, pre-registered §1.4)
+    min_weeks: 52                 # expanding window until 104 weeks, NaN before 52
+    diag_window_weeks: 52         # K_52 diagnostic only (drift vs noise), never used for lots
+    nw_lags: 4                    # Newey-West lags for t_nw
 
   # Combos (one folder each under data/models/cta/<source>/<ticker>/).
   #   vol_window: step-4 vol window | vol_lag: 0 = incl. today's move, 1 = up to yesterday

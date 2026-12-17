@@ -3,6 +3,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from backtest.io import PX_DIRS
 from utils.paths import get_data_root, get_tickers_root
 
 
@@ -45,19 +46,21 @@ def _load_cached(file_path: Path) -> pd.DataFrame:
     return _read_clean_parquet(str(file_path), file_path.stat().st_mtime)
 
 
+def _px_root(ticker: str, source: str) -> Path:
+    """data/tickers/<T>/px (live) or data/tickers/<T>/px/eia_historical."""
+    if source not in PX_DIRS:
+        raise ValueError(f"Unknown price source '{source}'. Choose from {list(PX_DIRS)}.")
+    return get_tickers_root() / ticker / PX_DIRS[source]
+
+
 def load_price_data(
     ticker: str,
     layer: str,
     dataset: str,
+    source: str = "live",
 ) -> pd.DataFrame:
-    """Load a fixed or roll-adjusted price dataset."""
-    file_path = (
-        get_tickers_root()
-        / ticker
-        / "px"
-        / layer
-        / f"{dataset}.parquet"
-    )
+    """Load a fixed or roll-adjusted price dataset from the live or eia_historical tree."""
+    file_path = _px_root(ticker, source) / layer / f"{dataset}.parquet"
 
     if not file_path.exists():
         raise FileNotFoundError(f"Price data file not found: {file_path}")
@@ -71,8 +74,9 @@ def load_indicator_data(
     dataset: str,
     parameter: str | None = None,
     component: str | None = None,
+    source: str = "live",
 ) -> pd.DataFrame:
-    """Load a volatility, VaR, SMA, RSI, or MACD dataset.
+    """Load a volatility, VaR, SMA, RSI, or MACD dataset (live or eia_historical tree).
 
     Examples:
         load_indicator_data("CL", "vol", "outright", parameter="vol10")
@@ -96,7 +100,7 @@ def load_indicator_data(
             f"Choose from {list(indicator_folders)}."
         )
 
-    file_path: Path = get_tickers_root() / ticker / "px" / indicator_folders[indicator]
+    file_path: Path = _px_root(ticker, source) / indicator_folders[indicator]
 
     if indicator in {"vol", "var", "sma", "rsi", "macd"}:
         if not parameter:
@@ -203,3 +207,51 @@ def load_eia_weekly_summary(dataset: str) -> pd.DataFrame:
         raise FileNotFoundError(f"EIA weekly summary file not found: {file_path}")
 
     return _read_eia_summary_parquet(str(file_path), file_path.stat().st_mtime)
+
+
+# ---------------------------------------------------------------------------
+# Models (data/models/<model>/<source>/<ticker>/<combo>/*.parquet)
+# ---------------------------------------------------------------------------
+
+CTA_TABLES = ("index", "ladder", "k")
+
+
+@st.cache_data(show_spinner=False)
+def _read_model_parquet(path_str: str, mtime: float) -> pd.DataFrame:
+    """Read a model output, parse its date columns and sort by date (+ k for ladders), cached."""
+    data = pd.read_parquet(path_str)
+    for column in ("valuedate", "release_date"):
+        if column in data.columns:
+            data[column] = pd.to_datetime(data[column], format="%d-%m-%Y")
+    if "matkey" in data.columns:
+        data["matkey"] = data["matkey"].astype(str).str.zfill(6)
+    sort_columns = [c for c in ("valuedate", "k") if c in data.columns]
+    return data.sort_values(sort_columns).reset_index(drop=True)
+
+
+def cta_root(source: str) -> Path:
+    return get_data_root() / "models" / "cta" / source
+
+
+def list_cta_combos(source: str, ticker: str) -> list[str]:
+    """Combo folders that hold an index.parquet for this source/ticker."""
+    folder = cta_root(source) / ticker
+    if not folder.exists():
+        return []
+    return sorted(p.name for p in folder.iterdir() if (p / "index.parquet").exists())
+
+
+def load_cta(source: str, ticker: str, combo: str, table: str) -> pd.DataFrame:
+    """Load a CTA model table: 'index' (daily), 'ladder' (daily x k) or 'k' (weekly COT scale).
+
+    Examples:
+        load_cta("eia_historical", "CL", "vol60_lag1_sigL", "index")
+        load_cta("eia_historical", "CL", "vol60_lag1_sigL", "k")
+    """
+    if table not in CTA_TABLES:
+        raise ValueError(f"Unknown CTA table '{table}'. Choose from {list(CTA_TABLES)}.")
+    file_path = cta_root(source) / ticker / combo / f"{table}.parquet"
+    if not file_path.exists():
+        raise FileNotFoundError(f"CTA file not found: {file_path}")
+    return _read_model_parquet(str(file_path), file_path.stat().st_mtime)
+

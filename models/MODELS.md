@@ -1,6 +1,6 @@
 # CMR market-state models
 
-Status: **DRAFT v0.8 (17-12-2026)**: §1.0 summary of the chosen model and why; sections reordered. v0.7: COT validation done, default combo = `vol60_lag1_sigL` (§1.5). v0.6: 12 combos computed, one folder each (`config/models.yaml` cta.combos); CFTC COT fetcher added. v0.5: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
+Status: **DRAFT v0.9 (17-12-2026)**: §1.7 rolling COT scale K (lots, % OI) + dashboard Money Flow → CTA. v0.8: §1.0 summary of the chosen model and why; sections reordered. v0.7: COT validation done, default combo = `vol60_lag1_sigL` (§1.5). v0.6: 12 combos computed, one folder each (`config/models.yaml` cta.combos); CFTC COT fetcher added. v0.5: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
 
 A **model** estimates a market state (who holds what, fair value, balance...). It is calibrated (e.g. vs COT), not traded. **Strategies** that trade on a model live in `strategies/STRATEGIES.md` and follow the IS/OOS freeze rules there.
 
@@ -118,4 +118,17 @@ runners/run_models.py  (python -m runners.run_models)
 1. Ladder extensions: split dpos into trend part + vol part (proposed, not decided). 5-day horizon dropped (owner, 17-12-2026).
 2. 2026 washouts (Hormuz) are not in eia_historical (ends 05-04-2024): need live or Bloomberg history joined.
 3. Later trading uses (in STRATEGIES.md once defined): fade ±80 (touch vs cross-back), crowding filter for `tf`/`mom`, trigger-level flow signal.
-4. Ladder in contracts: dpos × K from a rolling 2-year COT fit (to discuss).
+4. ~~Ladder in contracts~~ → done, §1.7.
+5. Live price tree holds only 30 days (02-11 → 14-12-2026): the model needs ~520 days of warm-up, so the Apr-24 → Nov-26 gap must be filled (source to decide) before the model or K can run on live.
+
+### 1.7 Rolling COT scale K (`models/cta_k.py`, 17-12-2026)
+- **K = contracts per unit of pos**, so lots = pos × K, flow = dpos × K, % OI = lots / COT OI (TOTAL) × 100. % OI is the headline unit: K isn't comparable across products (pos is 1/$ for CL, 1/($/gal) for HO/RB).
+- Fit per COT week T: ΔMM net (TOTAL) = a + K × Δpos, weekly changes, **trailing 104 weeks** up to and incl. T (expanding from 52; NaN before → first K 10-04-2018). K ≥ 0 (negative slope → 0). Params: `config/models.yaml` → `cta.k`.
+- **Why 2y, not 1y (owner, 17-12-2026):** SE(K) ≈ K × √((1−R²)/(R²(n−2))): R² 0.35 → ±19% on 52 weeks vs ±13% on 104; HO (R² 0.2) ±29% vs ±20%. 1y noise > 1y of AUM drift. K_52 / r2_52 saved as diagnostics only, never used for lots.
+- **No look-ahead:** COT as of Tuesday is released Friday → K_T applies from release_date; daily K = latest release ≤ day (`attach_k`); weekly pos_lots on week T uses K_{T−1}.
+- Output `data/models/cta/<source>/<ticker>/<combo>/k.parquet` (one row per COT week, newest first): valuedate · release_date · asof · ticker · combo · exchange · pos · dpos · mm_net · dmm · oi · mm_net_pct_oi · n_weeks · K · a · r2 · t_nw · K_52 · r2_52 · K_used · pos_lots · pos_pct_oi.
+- First run (eia_historical, vol60_lag1_sigL, last week 02-04-2024): CL K 236k (R² 0.45), HO 1,167 (0.21), RB 1,569 (0.33). **K drifts a lot**: CL year-end K 138k (2018) → 93k (2022) → 236k (2024); K_52 swings more (84k–226k). Rolling is necessary; the full-IS K (142.5k) would be wrong by ±50% in most years.
+- Levels: pos × K ≠ MM net (CL 02-04-2024: 68k vs 193k). MM holds non-trend money too; only **changes** should co-move (R² 0.3–0.45).
+
+### 1.8 Dashboard (Money Flow → CTA, 17-12-2026)
+`dashboard/pages/flow/cta.py` → `dash_utils/cta_sections.py`. Page controls: price tree (eia_historical default) + combo. Complex overview (E: CL/RB/HO index on one chart). Tabs WTI · RBOB · ULSD: KPI row (index, Δ5d, book in pos/lots/% OI, S, sizing vol vs floor, days since |index| ≥ 80) · 4-panel trend chart (radj M1 + SMA20/50 shaded when |index| ≥ 80, index, RSI14, MACD) · ladder for any date (bars = flow in the chosen unit, line = index_scen, realised next settle marked) · trigger levels (A: pivot dpos = 0, book flip, index ±80, interpolated on the rungs) · trend speeds s_L (B) · sizing vol vs floor (C) · COT MM vs pos × K with rolling R² and K (D).
