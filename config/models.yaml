@@ -6,13 +6,25 @@ cta:
   dataset: outright
   mseries: 1                      # radj M1
   lookbacks: [20, 60, 125, 250]   # step 1, trading days
-  sigma_window: 60                # step 1 noise: std of daily $ changes (same def as vol60 file)
+  sigma_window: 60                # sigma60: step-1 noise for combos sigma 60, ladder step for all (same def as vol60 file)
   squash_divisor: 2.0             # step 2: s = tanh(t / divisor)
-  vol_window: 20                  # step 4: vol target denominator
-  vol_floor_frac: 0.5             # step 4: vol_used = max(vol20, frac * median vol20)
+  vol_floor_frac: 0.5             # step 4: vol_used = max(vol, frac * median vol)
   vol_floor_window: 252           #         median window (incl. today) -> 2x leverage cap
   index_window: 252               # step 5: sign(pos) * percentile of |pos| vs last 252 |pos| (incl. today)
   ladder:                         # 1-day scenarios: px_scen = px + k * sigma60
     k_min: -3.0
     k_max: 3.0
     k_step: 0.5
+
+  # Combos (one folder each under data/models/cta/<source>/<ticker>/).
+  #   vol_window: step-4 vol window | vol_lag: 0 = incl. today's move, 1 = up to yesterday
+  #   sigma: step-1 noise, 60 = sigma60 for every lookback, L = std over the lookback's own window
+  # Chosen 17-12-2026 after the COT validation (models/MODELS.md §1.0, §1.5).
+  combos:
+    vol60_lag1_sigL:    {vol_window: 60, vol_lag: 1, sigma: "L"}
+
+  # Tested and retired 17-12-2026 (statistically tied, kept for reproducibility; uncomment to re-run):
+  #   vol20_lag0_sig60 (old base) · vol20_lag0_sigL · vol20_lag1_sig60 · vol20_lag1_sigL
+  #   vol60_lag0_sig60 · vol60_lag0_sigL (rule winner, IS 0.380) · vol60_lag1_sig60
+  #   vol90_lag0_sig60 · vol90_lag0_sigL · vol90_lag1_sig60 · vol90_lag1_sigL
+  #   format: <name>: {vol_window: <20|60|90>, vol_lag: <0|1>, sigma: "<60|L>"}

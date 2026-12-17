@@ -1,20 +1,24 @@
-"""CTA positioning model v0: trend-follower positioning index and 1-day CTA ladder.
+"""CTA positioning model: trend-follower positioning index and 1-day CTA ladder, per combo.
 
-Spec: models/MODELS.md §1. Params: config/models.yaml -> cta.
+Spec: models/MODELS.md §1. Params: config/models.yaml -> cta (base params + `combos`).
 
 Steps (per ticker, radj M1, daily):
-    1. t_L   = (px_t - px_{t-L}) / (sigma60_t * sqrt(L))        trend strength vs noise
+    1. t_L   = (px_t - px_{t-L}) / (sigma_L_t * sqrt(L))        trend strength vs noise
+               combo sigma "60": sigma_L = sigma60 for every L; "L": sigma_L = std of the last L changes
     2. s_L   = tanh(t_L / 2)                                    conviction in (-1, +1)
     3. S     = mean(s_L)                                        "average CTA"
-    4. pos   = S / vol_used, vol_used = max(vol20, 0.5 * median252(vol20))
+    4. pos   = S / vol_used
+               vol      = std of the last <vol_window> daily changes, lagged <vol_lag> days
+                          (lag 0 = incl. today's move, lag 1 = up to yesterday's close)
+               vol_used = max(vol, 0.5 * median of vol over 252 days)        -> 2x leverage cap
     5. index = sign(pos) * percentile of |pos| vs last 252 |pos| (incl. today) -> -100..+100
-Ladder: append px_t + k * sigma60_t as tomorrow's settle and rerun 1-5 (sigma, vol20 incl.
-the scenario day, floor, lookback anchors and percentile window all roll forward by one day).
+Ladder: append px_t + k * sigma60_t as tomorrow's settle (same price grid for every combo) and
+rerun 1-5: sigmas, vol (if lag 0), floor, lookback anchors and percentile window all roll one day.
 The ladder reads as FLOW: dpos = pos_scen - pos_t, dpos_pct = dpos / pos_t (unstable when pos_t ~ 0).
 
-Outputs (new files only, overwritten on re-run):
-    data/models/cta/<source>/<ticker>/index.parquet
-    data/models/cta/<source>/<ticker>/ladder.parquet
+Outputs (overwritten on re-run), one folder per combo:
+    data/models/cta/<source>/<ticker>/<combo>/index.parquet
+    data/models/cta/<source>/<ticker>/<combo>/ladder.parquet
 
 Run from the repo root:
     python -m runners.run_models
@@ -36,6 +40,7 @@ from utils.savers import save_formatted_parquet
 SIGMA_FILE_TOL = 0.001
 # Ladder self-check: scenario at the real next settle must equal the real next index.
 LADDER_CHECK_TOL = 1e-6
+COMBO_KEYS = ["vol_window", "vol_lag", "sigma"]
 
 
 # --------------------------------------------------------------------------- config / io
@@ -45,23 +50,41 @@ def load_cta_config() -> dict:
         return yaml.safe_load(file)["cta"]
 
 
-def cta_dir(source: str, ticker: str) -> Path:
-    return get_data_root() / "models" / "cta" / source / ticker
+def combo_config(cfg: dict, combo: str) -> dict:
+    """Base params + one combo's overrides (vol_window, vol_lag, sigma)."""
+    if combo not in cfg["combos"]:
+        raise KeyError(f"Combo '{combo}' not in config/models.yaml cta.combos")
+    params = cfg["combos"][combo]
+    missing = [key for key in COMBO_KEYS if key not in params]
+    if missing:
+        raise KeyError(f"Combo '{combo}' is missing {missing}")
+    out = {key: value for key, value in cfg.items() if key != "combos"}
+    out.update({key: params[key] for key in COMBO_KEYS})
+    out["sigma"] = str(out["sigma"])
+    if out["sigma"] not in ("60", "L") or int(out["vol_lag"]) not in (0, 1):
+        raise ValueError(f"Combo '{combo}': sigma must be 60 or L, vol_lag 0 or 1, got {params}")
+    out["vol_lag"] = int(out["vol_lag"])
+    out["combo"] = combo
+    return out
+
+
+def cta_dir(source: str, ticker: str, combo: str) -> Path:
+    return get_data_root() / "models" / "cta" / source / ticker / combo
 
 
 def index_columns(cfg: dict) -> list[str]:
     lbs = cfg["lookbacks"]
     return (
-        ["valuedate", "asof", "ticker", "matkey", "px", f"sigma{cfg['sigma_window']}"]
+        ["valuedate", "asof", "ticker", "combo", "matkey", "px", f"sigma{cfg['sigma_window']}"]
         + [f"t_{lb}" for lb in lbs]
         + [f"s_{lb}" for lb in lbs]
-        + ["S", f"vol{cfg['vol_window']}", "vol_floor", "vol_used", "pos", "index"]
+        + ["S", "vol", "vol_floor", "vol_used", "pos", "index"]
     )
 
 
 LADDER_COLUMNS = [
-    "valuedate", "asof", "ticker", "matkey", "k", "px_scen", "px_chg",
-    "sigma_scen", "S_scen", "vol_used_scen", "pos_scen", "dpos", "dpos_pct", "index_scen",
+    "valuedate", "asof", "ticker", "combo", "matkey", "k", "px_scen", "px_chg",
+    "S_scen", "vol_used_scen", "pos_scen", "dpos", "dpos_pct", "index_scen",
 ]
 
 
@@ -112,24 +135,29 @@ def _signed_pct_index(prev_pos: np.ndarray, x: np.ndarray) -> np.ndarray:
     return np.where(np.isnan(x), np.nan, np.sign(x) * 100.0 * frac)
 
 
+def _sigma_window(cfg: dict, lb: int) -> int:
+    """Std window used as noise for lookback lb (step 1)."""
+    return lb if cfg["sigma"] == "L" else cfg["sigma_window"]
+
+
 def compute_index(m1: pd.DataFrame, cfg: dict) -> pd.DataFrame:
-    """Steps 1-5 on actual prices. Returns one row per date (NaN during warm-up)."""
+    """Steps 1-5 on actual prices for one combo. One row per date (NaN during warm-up)."""
     lbs = cfg["lookbacks"]
     div = float(cfg["squash_divisor"])
     out = m1.copy()
     px = out["px"]
     dp = px.diff()
 
-    sigma = _rolling_std(dp, cfg["sigma_window"])
-    out["sigma"] = sigma
+    out["sigma"] = _rolling_std(dp, cfg["sigma_window"])          # sigma60: ladder step + check
     s_cols = []
     for lb in lbs:
-        out[f"t_{lb}"] = (px - px.shift(lb)) / (sigma * np.sqrt(lb))
+        sig = _rolling_std(dp, _sigma_window(cfg, lb))
+        out[f"t_{lb}"] = (px - px.shift(lb)) / (sig * np.sqrt(lb))
         out[f"s_{lb}"] = np.tanh(out[f"t_{lb}"] / div)
         s_cols.append(f"s_{lb}")
     out["S"] = out[s_cols].mean(axis=1, skipna=False)
 
-    vol = _rolling_std(dp, cfg["vol_window"])
+    vol = _rolling_std(dp, cfg["vol_window"]).shift(cfg["vol_lag"])
     floor_w = cfg["vol_floor_window"]
     out["vol"] = vol
     out["vol_floor"] = cfg["vol_floor_frac"] * vol.rolling(floor_w, min_periods=floor_w).median()
@@ -150,10 +178,10 @@ def compute_index(m1: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
 
 def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = None) -> pd.DataFrame:
-    """1-day scenarios for every date with a valid index.
+    """1-day scenarios for every date with a valid index, for one combo.
 
     px_next: optional (T, K) array of scenario prices (used by the self-check);
-    default = px_t + k * sigma_t on the configured k grid.
+    default = px_t + k * sigma60_t on the configured k grid (same grid for every combo).
     """
     lbs = cfg["lookbacks"]
     div = float(cfg["squash_divisor"])
@@ -168,23 +196,28 @@ def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = Non
     x = px_next - px[:, None]                       # tomorrow's change, (T, K)
     dp = np.r_[np.nan, np.diff(px)]
 
-    sig_s = _std_with_next(dp, cfg["sigma_window"], x)
     s_sum = np.zeros_like(x)
     for lb in lbs:
+        sig_s = _std_with_next(dp, _sigma_window(cfg, lb), x)
         anchor = pd.Series(px).shift(lb - 1).to_numpy()[:, None]   # px_{t+1-L}
         t_s = (px_next - anchor) / (sig_s * np.sqrt(lb))
         s_sum += np.tanh(t_s / div)
     S_s = s_sum / len(lbs)
 
-    vol_s = _std_with_next(dp, cfg["vol_window"], x)
-    vol = ix["vol"].to_numpy()
+    # Tomorrow's vol: lag 0 -> includes the scenario move; lag 1 -> actual vol up to t (no k effect).
+    vol = ix["vol"].to_numpy()                      # already lagged
+    if cfg["vol_lag"] == 0:
+        vol_next = _std_with_next(dp, cfg["vol_window"], x)
+    else:
+        raw_vol_t = _rolling_std(pd.Series(dp), cfg["vol_window"]).to_numpy()
+        vol_next = np.repeat(raw_vol_t[:, None], n_k, axis=1)
+
     pos = ix["pos"].to_numpy()
     index_t = ix["index"].to_numpy()
     floor_w = cfg["vol_floor_window"]
     win = cfg["index_window"]
     frac = cfg["vol_floor_frac"]
 
-    floor_s = np.full_like(x, np.nan)
     index_s = np.full_like(x, np.nan)
     pos_s = np.full_like(x, np.nan)
     vol_used_s = np.full_like(x, np.nan)
@@ -192,13 +225,13 @@ def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = Non
     for i in range(start, len(ix)):
         if np.isnan(index_t[i]):
             continue
-        prev_vol = vol[i - floor_w + 2:i + 1]       # floor_w - 1 actual values up to t
-        prev_pos = pos[i - win + 2:i + 1]           # win - 1 actual values up to t
+        prev_vol = vol[i - floor_w + 2:i + 1]       # floor_w - 1 values up to t
+        prev_pos = pos[i - win + 2:i + 1]           # win - 1 values up to t
         if np.isnan(prev_vol).any() or np.isnan(prev_pos).any():
             continue
-        stacked = np.concatenate([np.tile(prev_vol, (n_k, 1)), vol_s[i][:, None]], axis=1)
-        floor_s[i] = frac * np.median(stacked, axis=1)
-        vol_used_s[i] = np.fmax(vol_s[i], floor_s[i])
+        stacked = np.concatenate([np.tile(prev_vol, (n_k, 1)), vol_next[i][:, None]], axis=1)
+        floor_s = frac * np.median(stacked, axis=1)
+        vol_used_s[i] = np.fmax(vol_next[i], floor_s)
         pos_s[i] = S_s[i] / vol_used_s[i]
         index_s[i] = _signed_pct_index(prev_pos, pos_s[i])
 
@@ -212,7 +245,6 @@ def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = Non
         "k": ks[kk] if n_k == len(ks) else np.nan,
         "px_scen": px_next[rows, kk],
         "px_chg": x[rows, kk],
-        "sigma_scen": sig_s[rows, kk],
         "S_scen": S_s[rows, kk],
         "vol_used_scen": vol_used_s[rows, kk],
         "pos_scen": pos_s[rows, kk],
@@ -225,7 +257,7 @@ def compute_ladder(ix: pd.DataFrame, cfg: dict, px_next: np.ndarray | None = Non
 # --------------------------------------------------------------------------- checks
 
 def check_sigma_vs_file(ticker: str, ix: pd.DataFrame, cfg: dict) -> float:
-    """Recomputed sigma must match data/tickers/<T>/px/<src>/vol/vol<n>/<dataset>.parquet."""
+    """Recomputed sigma60 must match data/tickers/<T>/px/<src>/vol/vol<n>/<dataset>.parquet."""
     vol_file = load_px(ticker, cfg["source"], f"vol/vol{cfg['sigma_window']}", cfg["dataset"])
     vol_file = vol_file[vol_file["mseries"] == cfg["mseries"]][["_date", "value"]]
     merged = ix[["_date", "sigma"]].merge(vol_file, on="_date").dropna()
@@ -246,53 +278,61 @@ def check_ladder_consistency(ix: pd.DataFrame, cfg: dict) -> float:
     )
     max_diff = float((merged["index_scen"] - merged["index_next"]).abs().max())
     if max_diff > LADDER_CHECK_TOL:
-        raise ValueError(f"Ladder self-check failed: max diff {max_diff:.2e}")
+        raise ValueError(f"Ladder self-check failed ({cfg['combo']}): max diff {max_diff:.2e}")
     return max_diff
 
 
 # --------------------------------------------------------------------------- runner
 
-def _finalise(df: pd.DataFrame, ticker: str, asof: str, columns: list[str], sort: list[str]) -> pd.DataFrame:
+def _finalise(df: pd.DataFrame, ticker: str, combo: str, asof: str, columns: list[str],
+              sort: list[str]) -> pd.DataFrame:
     df = df.copy()
     df["asof"] = asof
     df["ticker"] = ticker
+    df["combo"] = combo
     df = df.sort_values(sort, ascending=[False] + [True] * (len(sort) - 1))
     return df[columns].reset_index(drop=True)
 
 
-def run_cta(source: str | None = None, tickers: list[str] | None = None) -> dict:
-    """Compute the CTA index + ladder per ticker and save them. Returns {ticker: (index, ladder)}."""
+def run_cta(source: str | None = None, tickers: list[str] | None = None,
+            combos: list[str] | None = None) -> dict:
+    """Index + ladder per ticker and combo. Returns {(ticker, combo): (index, ladder)}.
+
+    combos None -> every combo in config/models.yaml cta.combos.
+    """
     cfg = load_cta_config()
     if source is not None:
         cfg["source"] = source
     tickers = tickers or cfg["tickers"]
+    combos = combos or list(cfg["combos"])
     asof = pd.Timestamp.today().strftime(DATE_FORMAT)
-    sig_col, vol_col = f"sigma{cfg['sigma_window']}", f"vol{cfg['vol_window']}"
-    idx_cols = index_columns(cfg)
     results = {}
 
     for ticker in tickers:
-        m1 = load_m1(ticker, cfg)
-        ix = compute_index(m1, cfg)
-        sig_diff = check_sigma_vs_file(ticker, ix, cfg)
-        lad_diff = check_ladder_consistency(ix, cfg)
-        ladder = compute_ladder(ix, cfg)
+        m1 = None
+        for combo in combos:
+            ccfg = combo_config(cfg, combo)
+            m1 = load_m1(ticker, ccfg) if m1 is None else m1
+            idx_cols = index_columns(ccfg)
+            ix = compute_index(m1, ccfg)
+            sig_diff = check_sigma_vs_file(ticker, ix, ccfg)
+            lad_diff = check_ladder_consistency(ix, ccfg)
+            ladder = compute_ladder(ix, ccfg)
 
-        index_out = ix.dropna(subset=["index"]).rename(columns={"sigma": sig_col, "vol": vol_col})
-        index_out = _finalise(index_out, ticker, asof, idx_cols, ["_date"])
-        ladder_out = _finalise(ladder, ticker, asof, LADDER_COLUMNS, ["_date", "k"])
+            index_out = ix.dropna(subset=["index"]).rename(columns={"sigma": f"sigma{ccfg['sigma_window']}"})
+            index_out = _finalise(index_out, ticker, combo, asof, idx_cols, ["_date"])
+            ladder_out = _finalise(ladder, ticker, combo, asof, LADDER_COLUMNS, ["_date", "k"])
 
-        out_dir = cta_dir(cfg["source"], ticker)
-        save_formatted_parquet(index_out, out_dir / "index.parquet", idx_cols)
-        save_formatted_parquet(ladder_out, out_dir / "ladder.parquet", LADDER_COLUMNS)
+            out_dir = cta_dir(ccfg["source"], ticker, combo)
+            save_formatted_parquet(index_out, out_dir / "index.parquet", idx_cols)
+            save_formatted_parquet(ladder_out, out_dir / "ladder.parquet", LADDER_COLUMNS)
 
-        print(
-            f"{ticker}: index {len(index_out):,} rows "
-            f"({index_out['valuedate'].iloc[-1]} -> {index_out['valuedate'].iloc[0]}), "
-            f"ladder {len(ladder_out):,} rows | checks: sigma vs file {sig_diff:.4f}, "
-            f"ladder vs next day {lad_diff:.1e} -> {out_dir}"
-        )
-        results[ticker] = (index_out, ladder_out)
+            print(
+                f"{ticker} {combo}: index {len(index_out):,} rows from {index_out['valuedate'].iloc[-1]}, "
+                f"ladder {len(ladder_out):,} | checks: sigma {sig_diff:.4f}, ladder {lad_diff:.1e}"
+            )
+            results[(ticker, combo)] = (index_out, ladder_out)
+    print(f"CTA outputs -> {get_data_root() / 'models' / 'cta' / cfg['source']}/<ticker>/<combo>/")
     return results
 
 

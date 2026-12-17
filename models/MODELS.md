@@ -1,6 +1,6 @@
 # CMR market-state models
 
-Status: **DRAFT v0.5 (17-12-2026)**: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
+Status: **DRAFT v0.8 (17-12-2026)**: §1.0 summary of the chosen model and why; sections reordered. v0.7: COT validation done, default combo = `vol60_lag1_sigL` (§1.5). v0.6: 12 combos computed, one folder each (`config/models.yaml` cta.combos); CFTC COT fetcher added. v0.5: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
 
 A **model** estimates a market state (who holds what, fair value, balance...). It is calibrated (e.g. vs COT), not traded. **Strategies** that trade on a model live in `strategies/STRATEGIES.md` and follow the IS/OOS freeze rules there.
 
@@ -12,13 +12,46 @@ runners/run_models.py  (python -m runners.run_models)
 
 ---
 
-## 1. CTA positioning (`models/cta.py`, spec v0, 16-12-2026)
+## 1. CTA positioning (`models/cta.py`, spec v0 16-12-2026, validated 17-12-2026)
+
+### 1.0 Summary: the model we use and why (17-12-2026)
+
+**Default combo: `vol60_lag1_sigL`** (folder `data/models/cta/<source>/<ticker>/vol60_lag1_sigL/`). It is the only combo left in `config/models.yaml` → `cta.combos`; the other 11 are listed there as retired (uncomment to re-run).
+
+| Step | Chosen setting |
+|---|---|
+| 1. Trend strength | t_L = (P_t − P_{t−L}) / (σ_L × √L), σ_L = std of daily $ changes over the lookback's own window, L = 20/60/125/250 |
+| 2. Squash | s_L = tanh(t_L / 2) |
+| 3. Aggregate | S = equal-weight mean of the 4 s_L |
+| 4. Vol target | pos = S / vol_used, vol = 60d std of daily changes **up to yesterday** (lag 1), floor ½ × 252d median |
+| 5. Index | signed percentile of \|pos\| vs the last 252 days → −100…+100 |
+| Ladder | tomorrow's settle = P_t + k × σ60, k = −3…+3; read as flow (dpos) |
+
+**What we did (16–17-12-2026)**
+1. Chose the scope: a **positioning estimator** (what trend followers hold and where they must trade), not another trend strategy. Trend inputs only, so the ladder and washout logic stay mechanical.
+2. Built v0 (vol20, lag 0, σ60) and fixed two design flaws found on real data: the index wasn't directional (→ signed percentile, §1.3), and the index can't show flow (→ the ladder reports Δpos, §1.3).
+3. Found that the ladder isn't monotonic with same-day vol (big up moves buy less than small ones). The owner's desk ladder was monotonic → vol lag added to the grid (§1.4).
+4. Ran 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L) and fetched CFTC COT (managed money, NYMEX + ICE for CL).
+5. Regressed weekly Δ managed money on weekly Δpos, choosing on 2017–21 and checking on 2022 → Apr-24 (§1.5).
+
+**Why this model**
+| Choice | Evidence | Reason |
+|---|---|---|
+| The model itself | R² on weekly flows ≈ 0.38 IS / 0.27 OOS (CL 0.40 / 0.37), t ≈ 10–12, sign hit ≈ 67% | It explains a large, stable share of speculative positioning changes, better than expected (0.10–0.30) |
+| **vol60** | Best IS on all 3 tickers (mean 0.373 vs vol90 0.354, vol20 0.339); OOS equal | The only setting COT can partly separate |
+| **lag 1** | COT can't separate lag 0 / 1 (0.354 vs 0.357 IS) | Tiebreak on behaviour: lag 1 gives a monotonic ladder on 100% of days (bigger move → bigger flow), like the owner's desk model. Real CTAs plausibly size on vol known at yesterday's close |
+| **σ_L** | Rule winner on σ by +0.005 (noise) | Kept as the rule says; no economic reason against |
+| Equal lookback weights | Blend beats every single lookback by +0.07–0.11; free weights add nothing OOS | The industry is a mix of speeds; fitted weights would be noise |
+| CL = NYMEX + ICE | TOTAL ≥ NYMEX only (+0.01–0.02 IS) | Some trend money trades ICE WTI |
+
+**Honest limits:** the 12 combos are statistically tied (spread ≈ 0.05 ≈ noise), so the choice is "good enough and well-behaved", not "proven best". Managed money ≠ CTAs (≈ 60% of weekly flow is unexplained). HO holds up least OOS (0.35 → 0.19). Validation ends 05-04-2024, so the 2025–26 regime (Hormuz) is untested.
+
 
 **Goal:** estimate what systematic trend followers (CTAs) hold in oil: a daily positioning index (−100…+100) and a 1-day **CTA ladder** (index if tomorrow's settle = X).
 
 **Scope decision:** trend inputs only (price + vol). COT is used to choose among trend settings and to scale to lots, **never** to add non-trend inputs (carry, inventories, macro) to chase R². Rationale: ladder and washout logic only hold for mechanical trend followers. An own multi-signal CTA strategy is parked (overlaps `tf`).
 
-### 1.1 Steps (radj M1, daily; params in `config/models.yaml` → `cta`)
+### 1.1 Steps, v0 base design (radj M1, daily; params in `config/models.yaml` → `cta`; chosen combo settings in §1.0)
 
 | Step | What | Formula / parameter |
 |---|---|---|
@@ -35,9 +68,11 @@ runners/run_models.py  (python -m runners.run_models)
 - **Warm-up:** 250d lookback + 252d floor median + 252d percentile → first index **07-02-2017** (data from 02-01-2015).
 - **Self-checks in every run:** σ60 vs the vol60 file (≤ 0.001, file rounded to 3 dp); ladder at the *real* next settle must reproduce the real next-day index (≤ 1e-6).
 
-### 1.2 Outputs (`data/models/cta/<source>/<ticker>/`, overwritten on re-run)
-- `index.parquet`: valuedate · asof · ticker · matkey · px · sigma60 · t_20…t_250 · s_20…s_250 · S · vol20 · vol_floor · vol_used · pos · index (rows from the first valid index, newest first).
-- `ladder.parquet`: valuedate · asof · ticker · matkey · k · px_scen · px_chg · sigma_scen · S_scen · vol_used_scen · pos_scen · dpos · dpos_pct · index_scen (13 rows per date). **Read the ladder as flow:** dpos = pos_scen − pos_t (→ lots once COT gives K); dpos_pct = dpos / pos_t, unstable when pos_t ≈ 0 (|dpos_pct| > 200% on 9.6% of CL rows, |pos| < 0.02 on 6.5% of days) → use dpos for analysis.
+### 1.2 Outputs (`data/models/cta/<source>/<ticker>/<combo>/`, overwritten on re-run)
+- **Combos** (17-12-2026): `vol{20|60|90}_lag{0|1}_sig{60|L}`, listed one per line in `config/models.yaml` → `cta.combos` (delete a line to drop a failed combo). Base model = `vol20_lag0_sig60` (identical to the v0 outputs). sigL = step-1 noise σ_L over the lookback's own window. Ladder price grid = k × σ60 for **every** combo (same scenario prices, so combos compare like for like). Vol floor = ½ × median of the combo's own (lagged) vol.
+- Warm-up: vol20 → 07/08-02-2017, vol60 → 05/06-04-2017, vol90 → 18/19-05-2017 (lag 1 = one day later); sigL adds none.
+- `index.parquet`: valuedate · asof · ticker · combo · matkey · px · sigma60 · t_20…t_250 · s_20…s_250 · S · vol (combo window, lagged) · vol_floor · vol_used · pos · index (rows from the first valid index, newest first).
+- `ladder.parquet`: valuedate · asof · ticker · combo · matkey · k · px_scen · px_chg · S_scen · vol_used_scen · pos_scen · dpos · dpos_pct · index_scen (13 rows per date). `sigma_scen` dropped (only meaningful for sig60). **Read the ladder as flow:** dpos = pos_scen − pos_t (→ lots once COT gives K); dpos_pct = dpos / pos_t, unstable when pos_t ≈ 0 (|dpos_pct| > 200% on 9.6% of CL rows, |pos| < 0.02 on 6.5% of days) → use dpos for analysis.
 
 ### 1.3 First run (16-12-2026, eia_historical, 07-02-2017 → 05-04-2024)
 - Rows: CL 1,815 · HO 1,803 · RB 1,803 (ladder × 13). Checks: σ diff 0.0005, ladder self-check exact.
@@ -63,7 +98,7 @@ runners/run_models.py  (python -m runners.run_models)
 - Linear index (pos / theoretical max at the 2× cap) rejected as gauge: max 70, median 10, never ±80.
 - Trade-off accepted: after a one-sided year, the other side needs a comparably big size to reach ±80. If it bothers us, lengthen the window (2–3y), don't split distributions.
 
-### 1.4 COT validation / calibration (phase 2, not built)
+### 1.4 COT validation design (pre-registered 16/17-12-2026)
 - Data: CFTC disaggregated futures-only, managed money net, weekly as of Tuesday close (released Friday).
 - Regress **weekly changes**, not levels (levels of two slow series give spurious R²): ΔMM = a + Σ K_L × Δ(s_L / vol_used), K_L ≥ 0. K_L = implied lookback mix and scale (lots per unit of pos).
 - Grid (12 combos, 17-12-2026): vol window step 4 {20, 60, 90} × **vol lag step 4 {0, 1}** × σ in step 1 {σ60, σ_L}. vol90 added after a desk tip that CTAs tend to size on 90d vol (ladder monotonic at lag 0: CL/HO/RB 89/83/88% of days). Fixed: tanh divisor, floor, index. Choose on IS 2017–21, check R² holds on OOS 2022–Apr-24; collapse = overfit.
@@ -71,7 +106,16 @@ runners/run_models.py  (python -m runners.run_models)
 - Rolling 2y fit only for stability (rolling R², K) and for today's lot scaling; never to pick parameters.
 - Expectation (judgment): R² ≈ 0.3+ on weekly changes is good, since MM includes discretionary funds. R² itself = share of spec positioning that is trend-driven.
 
-### 1.5 Open
-1. Ladder extensions (proposed, not decided): split dpos into trend part (conviction at unchanged vol) + vol part (de-risking); 5-day horizon with a linear price path.
+### 1.5 COT validation result (17-12-2026, report: project file `cta-model/reports/cta_cot_regression_v0.md`)
+- Weekly Δ managed-money net (TOTAL; CL = NYMEX + ICE) vs Δpos, Tuesday to Tuesday. IS 2017–21, OOS 2022 → 05-04-2024 (118 weeks).
+- R² on changes, all 12 combos: CL 0.36–0.40 IS / 0.32–0.37 OOS; HO 0.29–0.35 / 0.16–0.21; RB 0.32–0.39 / 0.27–0.31. Newey-West t 8–13, sign hit ≈ 67%. Prediction on record was 0.10–0.30.
+- Rule winner (mean IS R²): `vol60_lag0_sigL` 0.380 / OOS 0.284, passes ½ IS on all 3. Combos are statistically tied (spread ≈ 0.05 ≈ noise). Only the vol window matters IS (vol60 > vol90 > vol20); OOS equal. Lag 0 vs 1 invisible in weekly data; sig60 vs sigL +0.005.
+- Lookbacks: equal-weight blend beats every single lookback by +0.07–0.11 IS (best single = L20); free NNLS weights add nothing OOS → equal weights kept.
+- Scale (vol60_lag0_sigL): K ≈ CL 142.5k · HO 804 · RB 1,157 contracts per unit pos.
+- **Decision (owner, 17-12-2026): default combo = `vol60_lag1_sigL`** (vol60 from COT; lag 1 because COT can't separate lags and lag 1 gives the monotonic ladder the owner's desk model had; sigL = rule winner on σ). IS 0.379 / OOS 0.274.
+
+### 1.6 Open
+1. Ladder extensions: split dpos into trend part + vol part (proposed, not decided). 5-day horizon dropped (owner, 17-12-2026).
 2. 2026 washouts (Hormuz) are not in eia_historical (ends 05-04-2024): need live or Bloomberg history joined.
 3. Later trading uses (in STRATEGIES.md once defined): fade ±80 (touch vs cross-back), crowding filter for `tf`/`mom`, trigger-level flow signal.
+4. Ladder in contracts: dpos × K from a rolling 2-year COT fit (to discuss).
