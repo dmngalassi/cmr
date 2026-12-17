@@ -388,6 +388,22 @@ Code: `strategies/inventory.py` (registered in `signals.py`). Data: `data/eia/we
 
 ---
 
+### 2.7 CTA crowding: `cta` (17-12-2026)
+- **Thesis:** when the trend-follower book (CTA index, `models/MODELS.md` §1) is crowded, price has run ahead and CTAs must sell/buy back on any pullback. Fade the crowd: short crowded longs, buy crowded shorts.
+- **Instrument:** CL, HO, RB radj M1 outright, `roll_mode: same_day`. Index file: `data/models/cta/<source>/<T>/vol60_lag1_sigL/index.parquet`. The index at t uses the settle of t (lag 1 is on vol only), so signal at t → entry t+1 (engine).
+- **Grid (owner, fixed a priori, 8 sets × 3 tickers = 24 IS combos, threshold 80 not swept):**
+
+    | axis | values |
+    |---|---|
+    | entry | `touch`: −1 while index ≥ +80, +1 while ≤ −80 (state, re-enters after exits) · `unwind`: −1 on the first close below +80 after ≥ +80, +1 on the first close above −80 after ≤ −80 (event) |
+    | index | `rank_index` · `p97_index` (§1.9 of MODELS.md; choose on IS only) |
+    | exit | `fast` (1.5/1.5 VaR, 10d) · `swing` (3/3 VaR, no max hold; same_day roll → until TP/SL) |
+- **IS = Apr-2017 → 2021** (index warm-up); Sharpe counts the flat 2015 – Mar-2017 days, so compare cta sets on net_R / within the family.
+- **Pre-run prediction (on record):** `touch` loses (crowded trends keep running: CL tf IS entries made while crowded same side = +16.7R); `unwind` is the one with a flow story.
+- **Crowding filter on tf/mom (idea B): dropped as a strategy.** IS pre-check CL: binds on 2/29 sma_20_50 trades (rank; both winners, +16.7R) and 6/69 macd_hist; p97 0/29 and 4/69. tf enters at flips when CTA positioning ≈ 0, so the filter is near no-op and cuts the trend tail; tf/mom OOS is already revealed anyway.
+- **Luck bar:** ~0.7 IS Sharpe for 24 combos, few events (unwind ≈ 15–35 per ticker IS) → judge pooled across tickers, not one cell.
+- **Status:** IS run pending owner review.
+
 ## 3. Open questions
 1. Seasonality: ≥4/5 vs 5/5 → test both, pick on in-sample only.
 2. Liquidity check for 55+ lots in deep months (M5–M6) and cracks; may cap lots per mseries.
