@@ -1,0 +1,18 @@
+# Market-state models (see models/MODELS.md). Params fixed a priori; change only with a new MODELS.md entry.
+
+cta:
+  source: eia_historical          # price tree: eia_historical | live
+  tickers: [CL, HO, RB]
+  dataset: outright
+  mseries: 1                      # radj M1
+  lookbacks: [20, 60, 125, 250]   # step 1, trading days
+  sigma_window: 60                # step 1 noise: std of daily $ changes (same def as vol60 file)
+  squash_divisor: 2.0             # step 2: s = tanh(t / divisor)
+  vol_window: 20                  # step 4: vol target denominator
+  vol_floor_frac: 0.5             # step 4: vol_used = max(vol20, frac * median vol20)
+  vol_floor_window: 252           #         median window (incl. today) -> 2x leverage cap
+  index_window: 252               # step 5: sign(pos) * percentile of |pos| vs last 252 |pos| (incl. today)
+  ladder:                         # 1-day scenarios: px_scen = px + k * sigma60
+    k_min: -3.0
+    k_max: 3.0
+    k_step: 0.5

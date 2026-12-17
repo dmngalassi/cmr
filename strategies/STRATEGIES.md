@@ -1,6 +1,6 @@
 # CMR trading strategies
 
-Status: **DRAFT v0.8 (16-12-2026)**: added 2.6 inventory strategies (`inv_surp`, `inv_lvl`) on EIA weekly stocks, IS only. v0.7: full re-run with revised costs (crack 0.01) + cost filter (1.3b); OOS re-revealed for all sets, candidate verdicts identical to the first reveal.
+Status: **DRAFT v0.8 (16-12-2026)**: added 2.6 inventory strategies (`inv_surp`, `inv_lvl`) on EIA weekly stocks; OOS revealed for 4 candidates: only HO `inv_surp/dist_s8` passes (probation), crude and level signals back to idea. v0.7: full re-run with revised costs (crack 0.01) + cost filter (1.3b); OOS re-revealed for all sets, candidate verdicts identical to the first reveal.
 Rules that apply everywhere: `.claude/rules/trading.md` (radj for changes, fixed for levels, join on `matkey`).
 
 ---
@@ -316,9 +316,6 @@ Added 16-12-2026. All on **radj M1**, textbook parameters fixed a priori (not tu
 
 ### 2.4 Composite: seasonality + momentum (later)
 Seasonal reversion says "stretched", momentum says "still running, wait". Combine step between signals and engine.
-
-### 2.5 CTA positioning (phase 2)
-Replicate CTA trend models (multi-lookback 20–250d, vol-targeted) to estimate positioning and trigger levels; validate vs CFTC COT managed money. Needs deeper design.
 
 ### 2.6 Inventory / fundamentals: `inv_surp`, `inv_lvl` (16-12-2026)
 Code: `strategies/inventory.py` (registered in `signals.py`). Data: `data/eia/weekly/detailed/stocks.parquet` (WPSR psw02, local history from 25-12-2009; Google Sheets keeps 260 weeks only). Trade radj M1, `roll_mode: same_day`. Low stocks / tighter than normal = **long**.
