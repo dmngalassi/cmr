@@ -18,6 +18,11 @@ how big, day by day, with the 1-day execution lag of the engine:
               Executed at settle t+1 (cost 1 tick per lot traded, same as engine).
   7. pnl      book gross = book lots x radj_chg x size; costs = engine row cost x book/unit
               lots (+ trim costs); report IS / OOS / ALL
+  8. tail     MONITORING ONLY (18-12-2026), never used by sizing / control:
+                es975_exante  mean of the worst (1-es_q) share of the same var_window scenarios
+                es975_long    same positions x every radj change from data start up to t
+                stress_worst  worst book PnL over the stress_days (book.yaml) already seen at t
+                es_breach     net_pnl(t) < -es975_exante(t-1)
 
 Approximation: the VaR at close t uses the positions held into t+1 plus the entries decided
 at t; exits at settle t+1 (TP/SL hit) are not known at t.
@@ -28,7 +33,13 @@ Variants (config/book.yaml -> variants): same lines and rules, different sizing.
   cap_from_util  0 -> cap always (budgets water-filled under the cap);
                  > 0 -> no cap while book util < cap_from_util, cap on new entries above it
 
-Output (new files): data/sst/<source>/_book/<book>/<variant>/{weights,positions,daily,report,risk_contrib}.parquet
+Output (new files): data/sst/<source>/_book/<book>/<variant>/
+    weights       budget per line per day
+    positions     per line per day: PnL over (t-1, t] (attribution)
+    book_risk     per line at close t: lots carried into t+1, standalone and component VaR
+    daily         book PnL, ex-ante / realised VaR and utilisation, control actions
+    trades        book-level trades (unit vs book lots, trims, PnL)
+    report, risk_contrib
 Run:  python -m strategies.book                         (all variants + comparison)
       run_book("survivors_v0", "util50"); compare_books("survivors_v0")
 """
@@ -46,12 +57,22 @@ COLS = {
     "weights": ["valuedate", "line", "vol", "raw_budget", "budget", "capped"],
     "positions": ["valuedate", "line", "ticker", "mseries", "matkey", "trade_id", "unit_lots",
                   "book_lots", "trimmed_lots", "budget_at_entry", "gross_pnl", "cost", "net_pnl"],
+    "book_risk": ["valuedate", "line", "ticker", "mseries", "trade_id", "entry_date", "side",
+                  "book_lots", "unit_lots", "trimmed_lots", "budget_at_entry", "trade_pnl_to_date",
+                  "var_standalone", "var_component", "var_share", "es_component"],
     "daily": ["valuedate", "n_lines", "n_on", "gross_pnl", "cost", "net_pnl", "cum_pnl",
               "var95_pre", "var95_exante", "risk_util", "var95_realised", "realised_util",
-              "zone", "entry_scale", "lots_trimmed", "action", "var_breach", "sample"],
+              "var_scen_date_1", "var_scen_date_2",
+              "zone", "entry_scale", "lots_trimmed", "action", "var_breach",
+              "es975_exante", "es975_long", "stress_worst", "stress_name", "es_breach", "sample"],
+    "trades": ["line", "ticker", "trade_id", "entry_date", "exit_date", "side", "entry_var",
+               "unit_lots", "book_lots_entry", "trimmed_lots", "budget_at_entry", "days_held",
+               "exit_reason", "gross_pnl", "cost", "net_pnl", "sample"],
     "report": ["book", "sample", "start", "end", "n_days", "net_pnl", "sharpe", "max_dd",
                "hit_rate_days", "avg_util", "max_util", "pct_days_over_act", "n_trim_days",
-               "lots_trimmed", "n_var_breach", "breach_rate", "worst_day", "worst_day_pnl"],
+               "lots_trimmed", "n_var_breach", "breach_rate", "worst_day", "worst_day_pnl",
+               "avg_es", "avg_es_long", "es_var_ratio", "n_es_breach", "es_breach_rate",
+               "worst_vs_var", "worst_stress"],
     "risk_contrib": ["book", "sample", "line", "net_pnl", "pnl_std", "risk_contrib", "pct_days_on"],
 }
 
@@ -134,32 +155,51 @@ def water_fill(inv_vol: pd.Series, total: float, cap: float) -> tuple[pd.Series,
 
 
 def compute_weights(lines: list[dict], cal: pd.DatetimeIndex, cfg: dict) -> pd.DataFrame:
-    """Daily budget per line from inverse rolling vol of its unit net PnL (incl. t)."""
+    """Daily budget per line from inverse rolling vol of its unit net PnL (incl. t).
+
+    Warm-up rule (17-12-2026): a line's vol history starts at its first non-zero PnL day (its first
+    trade), not at the first row of its pnl file (signal warm-up rows are all 0). A line is
+    *eligible* once it has vol_window days of history, at least min_active_days days with PnL
+    != 0 inside the window (default 20) and vol > 0. A line flat for most of the year has a
+    near-zero vol that says nothing about its trade risk (CL r2v on 30-08-2017: vol $47 from
+    a handful of live days -> $2.4m budget in util50 before this rule). A non-eligible line gets the
+    median inverse vol of the eligible lines (= a typical budget), never 1/0.
+    Example: CTA lines start trading Apr-2017 -> until Apr-2018 they get the median line budget
+    (~$100k) instead of the $200k cap they got from a zero vol.
+    Weights start on the first day with at least one eligible line.
+    """
     unit = pd.DataFrame({ln["line"]: ln["pnl"].set_index("_date")["net_pnl"] for ln in lines})
     unit = unit.reindex(cal)
-    for ln in lines:                       # after a line's start, missing (holiday) days = 0
-        start = ln["pnl"]["_date"].iloc[0]
+    for ln in lines:                       # history starts at the first trade; holidays after it = 0
+        nz = ln["pnl"].loc[ln["pnl"]["net_pnl"] != 0, "_date"]
+        start = nz.iloc[0] if len(nz) else cal[-1] + pd.Timedelta(days=1)
+        unit.loc[unit.index < start, ln["line"]] = np.nan
         unit.loc[unit.index >= start, ln["line"]] = unit.loc[unit.index >= start, ln["line"]].fillna(0.0)
     w = int(cfg["vol_window"])
     vol = unit.rolling(w, min_periods=w).std()
+    active = (unit.fillna(0.0) != 0).rolling(w, min_periods=1).sum()
+    vol = vol.where(active >= int(cfg.get("min_active_days", 20)))   # too few live days = no history
+    names = [ln["line"] for ln in lines]
+    total = float(cfg["budget_total"])
+    cap = float(cfg["cap"]) if float(cfg["cap_from_util"]) <= 0 else np.inf
 
     rows = []
     for date, v in vol.iterrows():
-        v = v.dropna()
-        if v.empty:
+        eligible = v[(v > 0) & v.notna()]
+        if eligible.empty:
             continue
-        inv = 1.0 / v.clip(lower=1e-9)
-        total = float(cfg["budget_total"])
-        cap = float(cfg["cap"]) if float(cfg["cap_from_util"]) <= 0 else np.inf
+        inv = pd.Series(np.nan, index=names)
+        inv[eligible.index] = 1.0 / eligible
+        inv = inv.fillna(float(inv[eligible.index].median()))
         budget, capped = water_fill(inv, total, cap)
         raw = total * inv / inv.sum()
-        for name in v.index:
-            rows.append((date, name, v[name], raw[name], budget[name], bool(capped[name])))
+        for name in names:
+            rows.append((date, name, v.get(name, np.nan), raw[name], budget[name], bool(capped[name])))
     return pd.DataFrame(rows, columns=["_date", "line", "vol", "raw_budget", "budget", "capped"])
 
 
 # ------------------------------------------------------------------ step 5: VaR
-def var_and_components(scen: np.ndarray, q: float) -> tuple[float, np.ndarray]:
+def var_and_components(scen: np.ndarray, q: float, with_idx: bool = False):
     """scen: (n_lines, n_scenarios) PnL. VaR = -quantile(1-q) of the book; components at the
     same (interpolated) scenario sum exactly to VaR.
 
@@ -174,7 +214,28 @@ def var_and_components(scen: np.ndarray, q: float) -> tuple[float, np.ndarray]:
     a, b = order[lo], order[hi]
     var = -((1 - frac) * book[a] + frac * book[b])
     comp = -((1 - frac) * scen[:, a] + frac * scen[:, b])
+    if with_idx:
+        return float(var), comp, int(a), int(b)
     return float(var), comp
+
+
+def es_and_components(scen: np.ndarray, q: float) -> tuple[float, np.ndarray]:
+    """Expected shortfall: mean loss of the worst (1-q) share of scenarios; components (each
+    line's mean PnL in the same tail) sum exactly to ES.
+
+    Example: 90 scenarios, q 0.975 -> tail = 0.025 x 90 = 2.25 scenarios: worst book PnLs
+    -1.2m, -0.9m, -0.6m -> ES = (1.2 + 0.9 + 0.25 x 0.6) / 2.25 = 1.0m.
+    """
+    book = scen.sum(axis=0)
+    n_tail = max((1 - q) * len(book), 1.0)
+    order = np.argsort(book)
+    k = int(np.floor(n_tail))
+    w = np.zeros(len(book))
+    w[order[:k]] = 1.0
+    if k < len(book) and n_tail > k:
+        w[order[k]] = n_tail - k
+    w /= n_tail
+    return float(-(book @ w)), -(scen @ w)
 
 
 # ------------------------------------------------------------------ runner
@@ -189,19 +250,35 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
     dataset = cfg.get("dataset", "outright")
     limit, target, q = float(cfg["limit"]), float(cfg["act_at"]) * float(cfg["limit"]), float(cfg["var_q"])
     var_w = int(cfg["var_window"])
+    es_q = float(cfg.get("es_q", 0.975))
 
     lines = [load_line(source, spec, dataset) for spec in cfg["lines"]]
     names = [ln["line"] for ln in lines]
     cal = pd.DatetimeIndex(sorted(set().union(*[set(ln["pnl"]["_date"]) for ln in lines])))
 
     # scenario price changes per line contract (radj, same mseries), aligned on the book calendar
-    dp = {}
+    dp, full = {}, {}
     for ln in lines:
         key = (ln["ticker"], ln["mseries"])
         if key not in dp:
             px = load_px(ln["ticker"], source, "radj", dataset)
             s = px[px["mseries"] == ln["mseries"]].set_index("_date")["value"].sort_index()
             dp[key] = s.diff().reindex(cal).fillna(0.0).to_numpy()
+            full[key] = s.diff().dropna()
+    ckey = {ln["line"]: (ln["ticker"], ln["mseries"]) for ln in lines}
+
+    # step 8 (monitoring only): full-history scenarios and named stress days
+    hcal = pd.DatetimeIndex(sorted(set().union(*[set(x.index) for x in full.values()])))
+    dp_long = {k: x.reindex(hcal).fillna(0.0).to_numpy() for k, x in full.items()}
+    hpos = hcal.searchsorted(cal, side="right")              # long scenarios use dates <= t
+    stress = {str(n): pd.to_datetime(d, format=DATE_FORMAT) for n, d in (cfg.get("stress_days") or {}).items()}
+    s_names = np.array(list(stress), dtype=object)
+    s_dates = np.array([stress[n] for n in s_names], dtype="datetime64[ns]")
+    shock = {k: np.array([float(x.get(stress[n], 0.0)) for n in s_names]) for k, x in full.items()}
+    for n in s_names:
+        if stress[n] not in hcal:
+            print(f"  ! stress day {n} ({stress[n]:%d-%m-%Y}) not in the price history: shock = 0")
+    print(f"  long-ES scenarios from {hcal[0]:%d-%m-%Y} ({len(hcal)} days); {len(s_names)} stress days")
     size = {ln["line"]: float(scfg["contract_size"][ln["ticker"]]) for ln in lines}
     tick_cost = {ln["line"]: float(scfg["cost_per_side"][ln["ticker"]])
                  * float(scfg["legs_per_dataset"][dataset]) * size[ln["line"]] for ln in lines}
@@ -215,9 +292,10 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
     state = {ln["line"]: {} for ln in lines}     # trade_id -> dict(book, unit, budget, trimmed, pending)
     cal_idx = {d: i for i, d in enumerate(cal)}
 
-    pos_rows, daily_rows = [], []
+    pos_rows, daily_rows, risk_rows = [], [], []
     cum = 0.0
     book_hist = []
+    prev_es = np.nan
     for i, t in enumerate(cal):
         # ---------- step 7: PnL of day t (positions held over (t-1, t], trades at settle t)
         gross_t = cost_t = 0.0
@@ -246,6 +324,8 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
                 trimmed_today = held - new
                 cost += trimmed_today * tick_cost[name]
                 st["book"], st["trimmed"], st["pending"] = new, st["trimmed"] + trimmed_today, None
+            st["gross"] += gross
+            st["cost"] += cost
             gross_t += gross
             cost_t += cost
             if held:
@@ -348,11 +428,40 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
 
         for name, lots, k, budget in new_vec:
             book_lots = int(np.floor(abs(lots) * scale))
-            state[name][k] = {"book": book_lots, "budget": budget, "trimmed": 0, "pending": None}
-        if var_post is None:
-            final = list(open_vec)
-            final += [(n_, int(np.sign(l_) * np.floor(abs(l_) * scale))) for n_, l_, _, _ in new_vec]
-            var_post = var_and_components(scen_matrix(final), q)[0] if have and final else 0.0
+            state[name][k] = {"book": book_lots, "book0": book_lots, "budget": budget, "trimmed": 0,
+                              "pending": None, "gross": 0.0, "cost": 0.0}
+        # book carried into t+1 (after trims / scaling): VaR, components, scenario dates
+        carried = [(n_, k_, (lots_now[j] if zone == "trimmed" else open_vec[j][1]))
+                   for j, (n_, k_) in enumerate(open_ref)]
+        carried += [(n_, k_, int(np.sign(l_) * np.floor(abs(l_) * scale))) for n_, l_, k_, _ in new_vec]
+        carried = [c for c in carried if c[2] != 0]
+        scen_dates = (None, None)
+        es_ex = es_long = stress_worst = 0.0
+        stress_name = ""
+        if have and carried:
+            S = scen_matrix([(n_, l_) for n_, _, l_ in carried])
+            var_post, comp, a, b = var_and_components(S, q, with_idx=True)
+            scen_dates = (cal[lo + a].strftime(DATE_FORMAT), cal[lo + b].strftime(DATE_FORMAT))
+            # step 8: tail monitoring (no effect on sizing / control)
+            es_ex, es_comp = es_and_components(S, es_q)
+            L = np.vstack([l_ * size[n_] * dp_long[ckey[n_]][:hpos[i]] for n_, _, l_ in carried])
+            es_long = es_and_components(L, es_q)[0]
+            seen = s_dates <= t.to_datetime64()
+            if seen.any():
+                sp = sum(l_ * size[n_] * shock[ckey[n_]][seen] for n_, _, l_ in carried)
+                js = int(np.argmin(sp))
+                stress_worst, stress_name = float(sp[js]), str(s_names[seen][js])
+            for j, (n_, k_, l_) in enumerate(carried):
+                st = state[n_][k_]
+                tr = lines[names.index(n_)]["trades"].iloc[k_]
+                risk_rows.append((t, n_, tr["ticker"], int(tr["mseries"]), k_, tr["entry_date"],
+                                  int(np.sign(l_)), int(l_), int(tr["lots"]) * int(np.sign(l_)),
+                                  st["trimmed"], st["budget"], st["gross"] - st["cost"],
+                                  float(-np.quantile(S[j], 1 - q)), float(comp[j]),
+                                  float(comp[j] / var_post) if var_post else np.nan,
+                                  float(es_comp[j])))
+        else:
+            var_post = 0.0
         if zone == "scaled":
             action = f"new entries x{scale:.2f}"
 
@@ -362,8 +471,11 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
         daily_rows.append((t, sum(1 for n_ in names if (t, n_) in wmap.index), n_on, gross_t, cost_t,
                            net_t, cum, var_pre, var_post, var_post / limit, realised,
                            realised / limit if realised == realised else np.nan,
-                           zone, scale, trimmed_lots, action.strip(),
-                           bool(prev_var == prev_var and net_t < -prev_var)))
+                           scen_dates[0], scen_dates[1], zone, scale, trimmed_lots, action.strip(),
+                           bool(prev_var == prev_var and net_t < -prev_var),
+                           es_ex, es_long, stress_worst, stress_name,
+                           bool(prev_es == prev_es and prev_es > 0 and net_t < -prev_es)))
+        prev_es = es_ex
 
     # ---------- tables
     dates = lambda s: s.dt.strftime(DATE_FORMAT)
@@ -371,9 +483,22 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
     positions = pd.DataFrame(pos_rows, columns=["_date"] + COLS["positions"][1:])
     positions.insert(0, "valuedate", dates(positions["_date"]))
     positions = positions[COLS["positions"]]
+    book_risk = pd.DataFrame(risk_rows, columns=["_date"] + COLS["book_risk"][1:])
+    book_risk.insert(0, "valuedate", dates(book_risk["_date"]))
+    trade_rows = []
+    for ln in lines:
+        for k, st in state[ln["line"]].items():
+            tr = ln["trades"].iloc[k]
+            trade_rows.append((ln["line"], ln["ticker"], k, tr["entry_date"], tr["exit_date"],
+                               int(tr["side"]), float(tr["entry_var"]), abs(int(tr["lots"])), st["book0"],
+                               st["trimmed"], st["budget"], int(tr["days_held"]), tr["exit_reason"],
+                               st["gross"], st["cost"], st["gross"] - st["cost"], tr["sample"]))
+    trades_out = pd.DataFrame(trade_rows, columns=COLS["trades"])
+    trades_out = trades_out[trades_out["book_lots_entry"] > 0].reset_index(drop=True)
     daily = pd.DataFrame(daily_rows, columns=["_date"] + COLS["daily"][1:-1])
     daily["sample"] = sample_label(daily["_date"], is_end).to_numpy()
     daily.insert(0, "valuedate", dates(daily["_date"]))
+    daily["_var_prev"] = daily["var95_exante"].shift(1)
 
     active = daily[daily["n_lines"] > 0]
     reports, contribs = [], []
@@ -391,13 +516,19 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
         pnl = d["net_pnl"]
         eq = pnl.cumsum()
         worst = d.loc[pnl.idxmin()]
+        on = d[d["var95_exante"] > 0]
         reports.append((label, smp, d["valuedate"].iloc[0], d["valuedate"].iloc[-1], len(d),
                         pnl.sum(), pnl.mean() / pnl.std() * np.sqrt(252) if pnl.std() > 0 else np.nan,
                         (eq - eq.cummax()).min(), (pnl[d["n_on"] > 0] > 0).mean(),
                         d["risk_util"].mean(), d["risk_util"].max(),
                         (d["var95_pre"] > target).mean(), (d["zone"] == "trimmed").sum(),
                         int(d["lots_trimmed"].sum()), int(d["var_breach"].sum()),
-                        d["var_breach"].mean(), worst["valuedate"], worst["net_pnl"]))
+                        d["var_breach"].mean(), worst["valuedate"], worst["net_pnl"],
+                        on["es975_exante"].mean(), on["es975_long"].mean(),
+                        (on["es975_exante"] / on["var95_exante"]).mean(),
+                        int(d["es_breach"].sum()), d["es_breach"].mean(),
+                        -worst["net_pnl"] / worst["_var_prev"] if worst["_var_prev"] > 0 else np.nan,
+                        d["stress_worst"].min()))
         lp = line_pnl.loc[d["_date"]]
         bk = lp.sum(axis=1)
         for name in lp.columns:
@@ -407,7 +538,9 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
     out = {
         "weights": weights_out,
         "positions": positions,
+        "book_risk": book_risk[COLS["book_risk"]],
         "daily": daily[COLS["daily"]],
+        "trades": trades_out,
         "report": pd.DataFrame(reports, columns=COLS["report"]),
         "risk_contrib": pd.DataFrame(contribs, columns=COLS["risk_contrib"]),
     }
@@ -439,6 +572,8 @@ def compare_books(book: str = "survivors_v0", variants: list[str] | None = None,
                          "pct_scaled": (d["zone"] == "scaled").mean(),
                          "pct_trimmed": (d["zone"] == "trimmed").mean(),
                          "lots_trimmed": r["lots_trimmed"], "breach_rate": r["breach_rate"],
+                         "es_breach_rate": r.get("es_breach_rate", np.nan),
+                         "worst_vs_var": r.get("worst_vs_var", np.nan),
                          "worst_day": r["worst_day"], "worst_day_m": r["worst_day_pnl"] / 1e6})
     out = pd.DataFrame(rows)
     print(f"\n=== {book}: variants compared ===")

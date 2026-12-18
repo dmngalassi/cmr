@@ -62,4 +62,16 @@ def get_pages():
                 icon=":material/query_stats:",
             ),
         ],
+        "Risk": [
+            st.Page(
+                "pages/risk/risk_metrics.py",
+                title="Risk Metrics",
+                icon=":material/shield:",
+            ),
+            st.Page(
+                "pages/risk/books.py",
+                title="Books",
+                icon=":material/account_balance_wallet:",
+            ),
+        ],
     }

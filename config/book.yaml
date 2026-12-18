@@ -28,8 +28,17 @@ books:
     act_at: 0.70                      # scale new entries / trim above this share of the limit
     cap: 200000                       # max budget per line (per-trade 1d VaR), USD (see variants)
     vol_window: 252                   # days of unit PnL for the inverse-vol weights
+    min_active_days: 20               # a line needs >= 20 days with PnL != 0 in the window, else median budget
     var_window: 90                    # days of radj changes in the ex-ante VaR scenarios
     var_q: 0.95
+    # tail monitoring only (18-12-2026): reported, never used by sizing / trims
+    es_q: 0.975                       # ES on the var_window scenarios and on full history (es975_long)
+    stress_days:                      # named shock days; a day counts only once t >= that date
+      opec_no_cut:      "28-11-2014"
+      saudi_price_war:  "09-03-2020"
+      wti_negative:     "20-04-2020"
+      omicron:          "26-11-2021"
+      ukraine_reversal: "09-03-2022"
     variants:                         # same lines and risk rules, different sizing (17-12-2026, owner)
       capital_cap:                    # budgets sum to the limit, $200k cap always (water-filled)
         budget_total: 1000000
