@@ -10,10 +10,15 @@ from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.discovery import build
 
 from utils.paths import get_data_root, get_project_root
+from utils.savers import save_guarded_parquet
 from utils.google_sheets import get_sheet_id
 
 
-def run_eia_production():
+def run_eia_production(force_save: bool = False):
+    """CSV history up to its last month, then STEO only up to last month (no forecasts).
+
+    force_save: skip the stale-data guard once (e.g. after trimming old forecast months).
+    """
     # --------------------------------------------------------
     # Settings
     # --------------------------------------------------------
@@ -65,6 +70,8 @@ def run_eia_production():
 
     last_csv_month = total_liquids_csv_dates.dt.to_period("M").max()
     steo_start_period = str(last_csv_month)
+    # STEO only fills the gap up to last month: never keep forecast months.
+    steo_end_month = pd.Timestamp.today().to_period("M") - 1
 
     print(
         "Last CSV month for total petroleum and other liquids: "
@@ -343,6 +350,7 @@ def run_eia_production():
             ("frequency", "monthly"),
             ("data[]", "value"),
             ("start", steo_start_period),
+            ("end", str(steo_end_month)),
             ("sort[0][column]", "period"),
             ("sort[0][direction]", "asc"),
             ("offset", 0),
@@ -412,7 +420,8 @@ def run_eia_production():
 
     steo_df = steo_df.dropna(subset=["period", "value"])
     steo_df = steo_df.loc[
-        steo_df["period"].dt.to_period("M") >= last_csv_month
+        (steo_df["period"].dt.to_period("M") >= last_csv_month)
+        & (steo_df["period"].dt.to_period("M") <= steo_end_month)
     ].copy()
 
     returned_series = set(steo_df["seriesId"].unique())
@@ -594,11 +603,8 @@ def run_eia_production():
 
     production_path = get_data_root() / "eia" / "monthly" / "production.parquet"
     production_path.parent.mkdir(parents=True, exist_ok=True)
-    production_long.to_parquet(
-        production_path,
-        engine="pyarrow",
-        index=True,
-    )
+    status = save_guarded_parquet(production_long, production_path, force=force_save)
+    print(f"Production parquet {status}.")
 
     print(
         f"Saved {len(production_long):,} combined production observations "

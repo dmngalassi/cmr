@@ -10,6 +10,7 @@ from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.discovery import build
 
 from utils.paths import get_data_root, get_project_root
+from utils.savers import save_guarded_parquet
 from utils.google_sheets import get_sheet_id
 
 
@@ -19,7 +20,8 @@ def run_eia_demand():
     # --------------------------------------------------------
 
     start_period = "2024-01"
-    end_period = "2026-10"
+    # Rolling: the monthly release covers data up to last month.
+    end_period = str(pd.Timestamp.today().to_period("M") - 1)
 
     spreadsheet_id = get_sheet_id("CMR_SND_SHEET_ID")
     tab_name = "oil_demand"
@@ -186,13 +188,10 @@ def run_eia_demand():
 
     demand_path = get_data_root() / "eia" / "monthly" / "demand.parquet"
     demand_path.parent.mkdir(parents=True, exist_ok=True)
-    demand_local.to_parquet(
-        demand_path,
-        engine="pyarrow",
-        index=True,
-    )
+    # Refuses to replace the stored file with an older or much shorter download.
+    status = save_guarded_parquet(demand_local, demand_path)
 
-    print(f"Saved {len(demand_local):,} demand observations to {demand_path}.")
+    print(f"Demand parquet {status}: {len(demand_local):,} observations at {demand_path}.")
 
     demand_table = demand_df.pivot(
         index="country_name",

@@ -1,0 +1,85 @@
+# Daily data automation, read by runners/run_daily.py.
+# Task Scheduler fires run_daily once a day (22:30 Rome, after NYMEX settlement and the COT release).
+#
+# Each job:
+#   run:              functions called in order, as "module:function" (a failure stops the job, not the run)
+#   days:             weekdays the job runs on (mon..sun). Omit = every weekday (mon-fri)
+#   outputs:          files (globs, from repo root) that tell us whether the job brought new data
+#   only_if_changed:  run only if one of these earlier jobs changed its outputs today
+# Jobs run top to bottom, so put a job after the ones it depends on.
+# Static work (backtests, books) is not here on purpose: run it by hand.
+
+jobs:
+  # ---------------- Prices ----------------
+  prices_fetch:
+    run: [fetchers.prices.fetch_finzdata:run_fetch_finzdata]
+    days: [mon, tue, wed, thu, fri, sat]        # sat catches a late Friday settle
+    outputs: ["data/tickers/*/px/fixed/raw.parquet"]
+
+  prices_backup:
+    run: [utils.backup_raw_prices:run_backup_raw_prices]
+    days: [mon, tue, wed, thu, fri, sat]
+    only_if_changed: [prices_fetch]
+
+  prices_calcs:
+    run:
+      - standardizers.stdize_finzdata:run_stdize_finzdata
+      - calculators.geo_spreads:run_geo_spreads
+      - calculators.crack_spreads:run_crack_spreads
+      - calculators.time_spreads:run_time_spreads
+      - calculators.roll_adjust:run_roll_adjust
+      - analytics.var_vol:run_rolling_var_vol_calc
+      - analytics.technicals:run_technicals_calc
+    days: [mon, tue, wed, thu, fri, sat]
+    only_if_changed: [prices_fetch]
+
+  # ---------------- Positioning ----------------
+  cot_fetch:
+    run: [fetchers.cot.fetch_cftc_cot:run_fetch_cftc_cot]
+    days: [fri, sat, mon]                       # release Fri 21:30 Rome; sat/mon retry if delayed
+    outputs: ["data/cot/cftc/raw.parquet"]
+
+  cta_models:
+    run: [models.cta:run_cta, models.cta_k:run_cta_k]
+    days: [mon, tue, wed, thu, fri, sat]
+    only_if_changed: [prices_calcs, cot_fetch]
+
+  # ---------------- EIA weekly (WPSR, Wed 16:30 Rome; Thu in holiday weeks) ----------------
+  eia_weekly_balance:
+    run: [fetchers.snd.eia.fetch_eia_weekly_balance:run_eia_weekly_balance]
+    days: [wed, thu, fri]
+    outputs: ["data/eia/weekly/*.parquet"]
+
+  eia_weekly_detailed_balance:
+    run: [fetchers.snd.eia.fetch_eia_weekly_detailed_balance:run_eia_weekly_detailed_balance]
+    days: [wed, thu, fri]
+    outputs: ["data/eia/weekly/detailed/*.parquet"]
+
+  # ---------------- EIA monthly (STEO / PSM / international) ----------------
+  eia_demand:
+    run: [fetchers.snd.eia.fetch_eia_demand:run_eia_demand]
+    outputs: ["data/eia/monthly/demand.parquet"]
+
+  eia_inventories:
+    run: [fetchers.snd.eia.fetch_eia_inventories:run_eia_stocks]
+    outputs: ["data/eia/monthly/commercial_inventories.parquet", "data/eia/monthly/crude_oil_us_spr_release.parquet"]
+
+  eia_yields:
+    run: [fetchers.snd.eia.fetch_eia_yields:run_eia_yields]
+    outputs: ["data/eia/monthly/yields.parquet"]
+
+  eia_intl_csv:
+    run: [fetchers.snd.eia.fetch_eia_intl_monthly:run_fetch_eia_intl_monthly]
+    outputs: ["data/petroleum_monthly.csv"]
+
+  eia_production:                               # CSV history + STEO; runs daily to catch STEO too
+    run: [fetchers.snd.eia.fetch_eia_production:run_eia_production]
+    outputs: ["data/eia/monthly/production.parquet"]
+
+  # ---------------- JODI (around the 17th-20th) ----------------
+  jodi_inventories:
+    run: [fetchers.snd.jodi.fetch_jodi_inventories:run_jodi_closing_stocks]
+
+  jodi_production:
+    run: [fetchers.snd.jodi.fetch_jodi_production:run_jodi_production]
+    outputs: ["data/jodi/production/*.parquet", "data/jodi/other_sources/*.parquet"]

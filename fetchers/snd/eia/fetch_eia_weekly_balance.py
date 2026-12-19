@@ -12,6 +12,7 @@ import pandas as pd
 import yaml
 from googleapiclient.errors import HttpError
 from utils.google_sheets import get_sheet_id, get_sheets_service
+from utils.savers import save_guarded_parquet
 
 
 EIA_TABLE_1_XLSX = "https://ir.eia.gov/wpsr/psw01.2.xlsx"
@@ -460,8 +461,8 @@ def _write_parquet_files(
         frame = frame.sort_values(["valuedate", "name"])
         frame = frame.set_index("valuedate")
         path = weekly_root / f"{dataset}.parquet"
-        frame.to_parquet(path)
-        print(f"Saved {len(frame):,} rows to {path}")
+        status = save_guarded_parquet(frame, path)
+        print(f"{status}: {len(frame):,} rows at {path}")
 
 
 def _execute_with_retries(request, label: str, attempts: int = 5):

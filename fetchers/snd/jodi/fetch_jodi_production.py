@@ -11,6 +11,8 @@ import time
 import pandas as pd
 import yaml
 
+from utils.savers import save_guarded_parquet
+
 
 def run_jodi_production():
     """Fetch JODI primary production and other-sources data and save Parquet."""
@@ -246,7 +248,8 @@ def run_jodi_production():
 
                 output_path = output_root / folder / f"{file_stem}.parquet"
                 output_path.parent.mkdir(parents=True, exist_ok=True)
-                table.to_parquet(output_path, engine="pyarrow", index=True)
+                # Wide table: months are the columns, so the guard reads dates from there.
+                save_guarded_parquet(table, output_path, dates="columns")
                 written.append(str(output_path.relative_to(project_root)))
 
         return written, months

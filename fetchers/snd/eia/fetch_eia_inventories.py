@@ -8,13 +8,15 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 from utils.paths import get_data_root, get_project_root
+from utils.savers import save_guarded_parquet
 from utils.google_sheets import get_sheet_id
 
 
 SPREADSHEET_ID_ENV = "CMR_SND_SHEET_ID"
 
 START_PERIOD = "2024-01"
-END_PERIOD = "2026-10"
+# Rolling: the monthly release covers data up to last month.
+END_PERIOD = str(pd.Timestamp.today().to_period("M") - 1)
 
 SERIES = {
     "PASC_OECD_T3": "OECD",
@@ -219,24 +221,17 @@ def run_eia_stocks():
         parents=True,
         exist_ok=True,
     )
-    inventory_table.to_parquet(
-        commercial_inventories_path,
-        engine="pyarrow",
-        index=True,
-    )
+    status = save_guarded_parquet(inventory_table, commercial_inventories_path)
+    print(f"Commercial inventories parquet {status}: {commercial_inventories_path}")
 
     spr_table = make_long_table(["COSQ_DRAW"])
     spr_table.insert(0, "product", "crude oil")
 
     spr_path = eia_root / "monthly" / "crude_oil_us_spr_release.parquet"
     spr_path.parent.mkdir(parents=True, exist_ok=True)
-    spr_table.to_parquet(
-        spr_path,
-        engine="pyarrow",
-        index=True,
-    )
+    status = save_guarded_parquet(spr_table, spr_path)
 
-    print(f"Saved SPR data to {spr_path}")
+    print(f"SPR parquet {status}: {spr_path}")
     # --------------------------------------------------------
     # Authenticate to Google Sheets with the service account
     # --------------------------------------------------------

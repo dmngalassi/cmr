@@ -147,3 +147,75 @@ def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
         "added_by_contract": added_by_contract,
         "total_rows": len(combined),
     }
+
+
+class StaleDataError(RuntimeError):
+    """A fresh download looks worse than the stored file, so it was not saved."""
+
+
+def _last_date(df: pd.DataFrame, dates: str) -> pd.Timestamp:
+    """Latest date in the frame: from the index, the column labels, or a named column."""
+    if dates == "index":
+        values = df.index
+    elif dates == "columns":
+        values = df.columns
+    else:
+        values = df[dates]
+    return pd.to_datetime(pd.Series(values).astype("string"), errors="coerce").max()
+
+
+def _same_content(new: pd.DataFrame, stored: pd.DataFrame) -> bool:
+    """True when the two frames hold the same values (dtype differences ignored)."""
+    if new.shape != stored.shape:
+        return False
+    try:
+        pd.testing.assert_frame_equal(
+            new, stored, check_dtype=False, check_index_type=False,
+            check_column_type=False, check_names=False,
+        )
+    except (AssertionError, TypeError, ValueError):
+        return False
+    return True
+
+
+def save_guarded_parquet(
+    df: pd.DataFrame,
+    location: str | Path,
+    *,
+    dates: str = "index",
+    min_row_ratio: float = 0.9,
+    force: bool = False,
+) -> str:
+    """Replace a re-downloadable Parquet file only if the new frame is not worse.
+
+    dates: where the dates live: "index", "columns" (wide tables) or a column name.
+    Returns "written" (new content saved) or "unchanged" (identical, file untouched).
+    Raises StaleDataError if the new frame ends earlier or has far fewer rows than the stored file.
+    force=True skips those two checks (one-off, deliberate changes such as trimming forecasts).
+    """
+    path = Path(location)
+    if not path.exists():
+        _save_parquet(df, path, index=True)
+        return "written"
+
+    stored = pd.read_parquet(path)
+    if _same_content(df, stored):
+        return "unchanged"
+
+    if force:
+        _save_parquet(df, path, index=True)
+        return "written (forced)"
+
+    new_last, old_last = _last_date(df, dates), _last_date(stored, dates)
+    if pd.notna(old_last) and (pd.isna(new_last) or new_last < old_last):
+        raise StaleDataError(
+            f"{path.name}: new data ends {new_last:%Y-%m-%d}, stored ends {old_last:%Y-%m-%d}. Not saved."
+        )
+    if len(df) < min_row_ratio * len(stored):
+        raise StaleDataError(
+            f"{path.name}: new data has {len(df):,} rows vs {len(stored):,} stored "
+            f"(below {min_row_ratio:.0%}). Not saved."
+        )
+
+    _save_parquet(df, path, index=True)
+    return "written"
