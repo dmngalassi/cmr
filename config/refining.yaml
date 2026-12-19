@@ -6,3 +6,256 @@ eia_spot:
   EER_EPJK_PF4_RGC_DPG:     {route: petroleum/pri/spt,   uom: USD/gal}
   EER_EPLLPA_PF4_Y44MB_DPG: {route: petroleum/pri/spt,   uom: USD/gal}
   RNGWHHD:                  {route: natural-gas/pri/fut, uom: USD/MMBtu}
+
+# ---------------------------------------------------------------------------
+# Price deck: every priced stream, built from the EIA spot series.
+# Three ways to price a stream:
+#   base + mult + add   -> USD/bbl  = series_usd_bbl * mult + add
+#   usd_t               -> fixed USD/t (solids)
+#   hh_mmbtu_per_t      -> USD/t    = Henry Hub USD/MMBtu * hh_mmbtu_per_t + add_usd_t
+# assumed: true = no market quote, a transfer price we picked. The refinery
+# margin does not depend on these (they cancel between units); unit margins do.
+# ---------------------------------------------------------------------------
+price_deck:
+  series:                       # alias: EIA series_id as stored in data/eia/spot/raw.parquet
+    wti:       {series_id: RWTC,                     mult: 1}    # USD/bbl, Cushing
+    brent:     {series_id: RBRTE,                    mult: 1}    # USD/bbl
+    gasoline:  {series_id: EER_EPMRU_PF4_RGC_DPG,    mult: 42}   # USGC conv. regular, USD/gal
+    ulsd:      {series_id: EER_EPD2DXL0_PF4_RGC_DPG, mult: 42}   # USGC ULSD, USD/gal
+    jet:       {series_id: EER_EPJK_PF4_RGC_DPG,     mult: 42}   # USGC jet, USD/gal
+    propane:   {series_id: EER_EPLLPA_PF4_Y44MB_DPG, mult: 42}   # Mont Belvieu, USD/gal
+    henry_hub: {series_id: RNGWHHD,                  mult: 1}    # USD/MMBtu
+  streams:
+    # --- crude (WTI Cushing for now; MEH/Houston diff not modelled) ---
+    crude:            {base: wti,      add: 0,     assumed: false}   # default crude price
+    crude_mars:       {base: wti,      add: -1.5,  assumed: true}    # used when crude = mars (no Mars quote in EIA)
+    crude_cold_lake:  {base: wti,      add: -5,    assumed: true}    # USGC-delivered heavy sour, placeholder
+    # --- final products ---
+    lpg:              {base: propane,  add: 0,     assumed: true}   # C3/C4 mix priced at propane
+    isomerate:        {base: gasoline, add: 0,     assumed: false}
+    reformate:        {base: gasoline, add: 0,     assumed: false}
+    fcc_gasoline:     {base: gasoline, add: 0,     assumed: false}
+    alkylate:         {base: gasoline, add: 0,     assumed: false}
+    hc_light_naphtha: {base: gasoline, add: 0,     assumed: false}
+    wild_naphtha:     {base: gasoline, add: -20,   assumed: true}   # naphtha = gasoline - spread
+    jet_kht:          {base: jet,      add: 0,     assumed: false}
+    jet_hc:           {base: jet,      add: 0,     assumed: false}
+    ulsd_dht:         {base: ulsd,     add: 0,     assumed: false}
+    ulsd_hc:          {base: ulsd,     add: 0,     assumed: false}
+    uco:              {base: ulsd,     add: -20,   assumed: true}   # LSFO = ULSD - diff
+    slurry:           {base: brent,    add: -12,   assumed: true}   # HSFO = Brent + crack (negative)
+    petcoke:          {usd_t: 80,                  assumed: true}
+    fcc_coke:         {usd_t: 0,                   assumed: true}   # burned in the regenerator
+    # --- utilities (same price for producer and consumer) ---
+    hydrogen:         {hh_mmbtu_per_t: 160,  add_usd_t: 300, assumed: true}  # SMR: ~160 MMBtu gas per t H2
+    fuel_gas:         {hh_mmbtu_per_t: 45.5, add_usd_t: 0,   assumed: true}  # 48 GJ/t / 1.055 GJ/MMBtu
+    # --- intermediates: transfer prices (spreads from the design doc deck) ---
+    lsr:              {base: gasoline, add: -22,   assumed: true}
+    hsr:              {base: gasoline, add: -20,   assumed: true}
+    treated_naphtha:  {base: gasoline, add: -18,   assumed: true}
+    coker_naphtha:    {base: gasoline, add: -26,   assumed: true}
+    hc_heavy_naphtha: {base: gasoline, add: -19,   assumed: true}
+    kero:             {base: jet,      add: -7,    assumed: true}
+    sr_gasoil:        {base: ulsd,     add: -10,   assumed: true}
+    lco:              {base: ulsd,     add: -26,   assumed: true}
+    ar:               {base: wti,      add: -9,    assumed: true}
+    vgo:              {base: wti,      add: 5,     assumed: true}
+    vr:               {base: wti,      add: -24,   assumed: true}
+    coker_gasoil:     {base: wti,      add: -4,    assumed: true}
+    fcc_c4:           {base: propane,  add: 10,    assumed: true}
+
+# ---------------------------------------------------------------------------
+# Margin model: physical side (static per config x mode x crude).
+# ---------------------------------------------------------------------------
+margin_model:
+  run: {config: super_complex, mode: normal, crude: wti_light, crudes: [wti_light, mars, cold_lake]}   # crude = default for single stages, crudes = runner loop
+  basis_t: 100                       # t of crude into the CDU
+  fuel_gas_gj_per_t: 48
+  h2_fuel_gj_per_t: 120              # H2 LHV: a net H2 surplus is burned, valued at gas price
+  fixed_opex_usd_per_t_crude: 15     # allocated to units by Nelson factor x feed
+
+  assays:
+    wti_light:
+      source: ExxonMobil WTLEX26Y (47.4 API, 0.07 %S)
+      crude_density: 0.7906          # whole crude, used for bbl of crude paid for
+      cuts:                          # cut: [vol %, density t/m3]
+        C4-:     [3.0, 0.580]        # density implied from 2.2 wt% / 3.0 vol%
+        C5-65:   [7.4, 0.6440]
+        65-100:  [11.0, 0.7274]
+        100-150: [16.5, 0.7552]
+        150-200: [12.3, 0.7808]
+        200-250: [10.0, 0.8051]
+        250-300: [9.1, 0.8301]
+        300-350: [7.8, 0.8409]
+        350-370: [2.7, 0.8566]
+        370-450: [9.0, 0.8676]
+        450-500: [4.0, 0.8825]
+        500-550: [2.9, 0.8899]
+        550+:    [4.1, 0.9055]
+      cut_props:                     # per-cut properties used by correlations (mass-weighted)
+        65-100:  {n: 40.6, a: 3.3}   # naphthenes / aromatics vol% -> N+2A
+        100-150: {n: 52.5, a: 14.7}
+        370-450: {ccr: 0.0}
+        450-500: {ccr: 0.0}
+        500-550: {ccr: 0.1}
+        550+:    {ccr: 2.4}
+      # yields: {}                   # optional manual overrides, unit -> {h2_wt, out}
+      # densities: {}                # optional crude-specific densities
+
+    mars:
+      source: Equinor MARS202503 (28.5 API, 2.21 %S)
+      crude_density: 0.8839
+      cuts:                          # vol% and density from Equinor; 370-FBP total left out (overlaps)
+        C4-:     [2.01, 0.5618]      # density from wt/vol (1.28 wt% / 2.01 vol%)
+        C5-65:   [4.36, 0.6460]
+        65-100:  [4.99, 0.7021]
+        100-150: [8.44, 0.7501]
+        150-200: [6.44, 0.7853]
+        200-250: [7.38, 0.8161]
+        250-300: [7.92, 0.8455]
+        300-350: [7.80, 0.8747]
+        350-370: [2.89, 0.8950]
+        370-450: [10.31, 0.9181]
+        450-500: [6.18, 0.9393]
+        500-550: [6.02, 0.9534]
+        550+:    [25.27, 1.0373]
+      cut_props:
+        65-100:  {n: 26.1, a: 1.47}  # Equinor reports wt%
+        100-150: {n: 33.1, a: 9.07}
+        370-450: {ccr: 0.0}          # MCR (~CCR); 370-450 blank in the assay
+        450-500: {ccr: 0.17}
+        500-550: {ccr: 1.31}
+        550+:    {ccr: 21.62}
+
+    cold_lake:                       # heavy-sour proxy for Maya / WCS
+      source: ExxonMobil CLKBL23B (19.5 API, 3.87 %S, summer)
+      crude_density: 0.9367
+      cuts:                          # 370-FBP total left out (overlaps vacuum cuts)
+        C4-:     [2.3, 0.570]        # not tabulated: 1.4 wt% from cumulative yield, vol = 100 - sum; density from wt/vol
+        C5-65:   [6.4, 0.6307]
+        65-100:  [3.0, 0.7397]
+        100-150: [3.5, 0.7616]
+        150-200: [3.1, 0.8001]
+        200-250: [3.9, 0.8406]
+        250-300: [6.0, 0.8774]
+        300-350: [7.5, 0.9052]
+        350-370: [3.2, 0.9326]
+        370-450: [13.6, 0.9533]
+        450-500: [8.2, 0.9724]
+        500-550: [7.6, 0.9832]
+        550+:    [31.6, 1.0720]
+      cut_props:
+        65-100:  {n: 31.6, a: 4.2}   # wt%
+        100-150: {n: 44.9, a: 21.2}
+        370-450: {ccr: 0.0}          # MCR; blank in the assay, mass balance on 370+ confirms ~0
+        450-500: {ccr: 0.4}
+        500-550: {ccr: 2.9}
+        550+:    {ccr: 28.7}
+
+  # Density (t/m3) of streams NOT made by CDU/VDU (those come from the assay).
+  # Streams without a density (utilities, coke) carry no barrels.
+  densities:
+    lpg: 0.540
+    treated_naphtha: 0.745
+    coker_naphtha: 0.730
+    coker_gasoil: 0.930
+    hc_heavy_naphtha: 0.750
+    lco: 0.940
+    fcc_c4: 0.580
+    isomerate: 0.650
+    reformate: 0.795
+    fcc_gasoline: 0.735
+    alkylate: 0.695
+    hc_light_naphtha: 0.680
+    wild_naphtha: 0.720
+    jet_kht: 0.790
+    jet_hc: 0.780
+    ulsd_dht: 0.835
+    ulsd_hc: 0.820
+    uco: 0.860
+    slurry: 1.050
+
+  # energy GJ per t of feed (fuel + steam + power), variable opex USD/t feed, Nelson factor
+  units:
+    CDU:   {energy_gj_t: 0.8, var_opex_usd_t: 1.0,  nelson: 1}
+    VDU:   {energy_gj_t: 0.5, var_opex_usd_t: 0.7,  nelson: 2}
+    NHT:   {energy_gj_t: 0.5, var_opex_usd_t: 1.0,  nelson: 2}
+    ISOM:  {energy_gj_t: 0.5, var_opex_usd_t: 3.0,  nelson: 15}
+    REF:   {energy_gj_t: 3.0, var_opex_usd_t: 3.0,  nelson: 5}
+    KHT:   {energy_gj_t: 0.3, var_opex_usd_t: 1.0,  nelson: 2}
+    DHT:   {energy_gj_t: 0.4, var_opex_usd_t: 1.5,  nelson: 2}
+    FCC:   {energy_gj_t: 0.0, var_opex_usd_t: 5.0,  nelson: 6}    # coke burn supplies the heat
+    ALKY:  {energy_gj_t: 1.0, var_opex_usd_t: 12.0, nelson: 10}
+    HC:    {energy_gj_t: 2.5, var_opex_usd_t: 7.0,  nelson: 6}
+    COKER: {energy_gj_t: 2.0, var_opex_usd_t: 3.0,  nelson: 6}
+
+  # Config = which units exist + where each stream goes (fractions of the stream).
+  # A stream not listed here, or routed < 100 %, is sold at its price_deck price.
+  configs:
+    super_complex:
+      units: [CDU, VDU, NHT, ISOM, REF, KHT, DHT, FCC, ALKY, HC, COKER]
+      routing:
+        crude:            {CDU: 1.0}
+        ar:               {VDU: 1.0}
+        lsr:              {ISOM: 1.0}
+        hsr:              {NHT: 1.0}
+        kero:             {KHT: 1.0}
+        sr_gasoil:        {DHT: 1.0}
+        vgo:              {FCC: 0.5, HC: 0.5}
+        vr:               {COKER: 1.0}
+        coker_naphtha:    {NHT: 1.0}
+        coker_gasoil:     {HC: 1.0}
+        treated_naphtha:  {REF: 1.0}
+        hc_heavy_naphtha: {REF: 1.0}
+        lco:              {DHT: 1.0}
+        fcc_c4:           {ALKY: 1.0}
+
+  # Crude effect: unit yields computed from a property of an assay stream.
+  # Applied on top of the mode yields, before manual overrides in the assay block.
+  correlations:
+    COKER:                           # Gary & Handwerk delayed coker, wt% of feed
+      feed_stream: vr
+      prop: ccr
+      coke:    [0.0, 1.6]            # [intercept, slope on CCR]
+      gas:     [7.8, 0.144]          # C4- gas
+      naphtha: [11.29, 0.343]        # gasoil = 100 - coke - gas - naphtha
+      gas_split: {fuel_gas: 0.6, lpg: 0.4}
+    REF:                             # ASSUMPTION, to calibrate: linear shift vs N+2A at constant RON
+      feed_stream: hsr               # SR heavy naphtha quality stands for the whole reformer feed
+      prop: n2a
+      n2a_ref: 68.3                  # N+2A at which the mode's REF yields apply (WTI Light)
+      reformate_slope: 0.25          # wt% reformate per N+2A point
+      h2_slope: 0.04                 # wt% H2 per N+2A point
+
+  # Mode = cut points + unit yields (wt% of the unit's hydrocarbon feed, excl. H2).
+  # Outputs of a unit must sum to 100 + h2_wt.
+  modes:
+    normal:
+      # A cut item is a name or {cut: fraction}; every cut must be used exactly 100%.
+      # e.g. sr_gasoil: [250-300, 300-350, 350-370, {370-450: 0.25}] -> end point ~390 C
+      cdu_cuts:                     # CDU yields = assay mass of these cuts
+        lpg:       [C4-]
+        lsr:       [C5-65]
+        hsr:       [65-100, 100-150]
+        kero:      [150-200, 200-250]
+        sr_gasoil: [250-300, 300-350, 350-370]
+        ar:        [370-450, 450-500, 500-550, 550+]
+      vdu_cuts:                     # VDU yields = assay mass split of the AR cuts
+        vgo:       [370-450, 450-500, 500-550]
+        vr:        [550+]
+      vdu_fuel_gas_wt: 0.5
+      yields:
+        # Generic literature-typical yields (design doc vectors), except COKER.
+        NHT:  {h2_wt: 0.30, out: {treated_naphtha: 99.0, fuel_gas: 1.3}}
+        ISOM: {h2_wt: 0.0,  out: {isomerate: 97.0, lpg: 2.0, fuel_gas: 1.0}}
+        REF:  {h2_wt: 0.0,  out: {reformate: 84.0, hydrogen: 3.0, lpg: 6.0, fuel_gas: 7.0}}
+        KHT:  {h2_wt: 0.15, out: {jet_kht: 99.5, fuel_gas: 0.65}}
+        DHT:  {h2_wt: 1.0,  out: {ulsd_dht: 97.5, wild_naphtha: 2.0, fuel_gas: 1.5}}
+        FCC:  {h2_wt: 0.0,  out: {fuel_gas: 3.5, lpg: 6.0, fcc_c4: 10.0, fcc_gasoline: 52.0, lco: 17.0, slurry: 6.0, fcc_coke: 5.5}}
+        ALKY: {h2_wt: 0.0,  out: {alkylate: 94.0, lpg: 5.0, fuel_gas: 1.0}}
+        HC:   {h2_wt: 2.5,  out: {fuel_gas: 3.0, lpg: 5.0, hc_light_naphtha: 10.0, hc_heavy_naphtha: 15.0, jet_hc: 25.0, ulsd_hc: 40.0, uco: 4.5}}
+        # COKER below is the fallback when the assay has no VR CCR (WTI Light values).
+        # COKER: Gary & Handwerk delayed-coker correlation on WTI Light 550+ CCR = 2.4 wt%:
+        #   coke = 1.6*CCR = 3.85 ; C4- gas = 7.8 + 0.144*CCR = 8.15 (split 60/40 fuel gas/LPG)
+        #   naphtha = 11.29 + 0.343*CCR = 12.1 ; gasoil = rest = 75.9
+        COKER: {h2_wt: 0.0, out: {fuel_gas: 4.9, lpg: 3.25, coker_naphtha: 12.1, coker_gasoil: 75.9, petcoke: 3.85}}
