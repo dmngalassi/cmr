@@ -63,16 +63,42 @@ price_deck:
     vr:               {base: wti,      add: -24,   assumed: true}
     coker_gasoil:     {base: wti,      add: -4,    assumed: true}
     fcc_c4:           {base: propane,  add: 10,    assumed: true}
+    # --- prices for streams SOLD unprocessed (simple configs); see `sales` below ---
+    naphtha:          {base: gasoline, add: -20,   assumed: true}   # petchem/blending naphtha
+    raw_kero:         {base: jet,      add: -3,    assumed: true}   # untreated kero (merox only)
+    hs_gasoil:        {base: ulsd,     add: -8,    assumed: true}   # high-sulphur gasoil
+    lsfo:             {base: ulsd,     add: -20,   assumed: true}   # low-sulphur fuel oil (< max_s)
+    hsfo:             {base: brent,    add: -12,   assumed: true}   # high-sulphur fuel oil
+    vr_fuel_ls:       {base: ulsd,     add: -35,   assumed: true}   # vacuum residue sold as fuel: LSFO - 15 (viscosity, cutter stock)
+    vr_fuel_hs:       {base: brent,    add: -27,   assumed: true}   # vacuum residue sold as fuel: HSFO - 15 (viscosity, cutter, S > 3.5%)
+
+  # When an intermediate leaves the refinery unprocessed (e.g. atm residue in a
+  # hydroskimmer), it is sold at a market-type price, not at its transfer price.
+  # by_sulphur: picks low/high by the stream's S wt% (from the assay cut_props).
+  sales:
+    lsr:       {price: naphtha}
+    hsr:       {price: naphtha}
+    kero:      {price: raw_kero}
+    sr_gasoil: {price: hs_gasoil}
+    ar:        {by_sulphur: {max_s: 0.5, low: lsfo, high: hsfo}}
+    vr:        {by_sulphur: {max_s: 0.5, low: vr_fuel_ls, high: vr_fuel_hs}}
+    vgo:       {by_sulphur: {max_s: 0.5, low: lsfo, high: hsfo}}
 
 # ---------------------------------------------------------------------------
 # Margin model: physical side (static per config x mode x crude).
 # ---------------------------------------------------------------------------
 margin_model:
-  run: {config: super_complex, mode: normal, crude: wti_light, crudes: [wti_light, mars, cold_lake]}   # crude = default for single stages, crudes = runner loop
+  run:                               # single stages use config/mode/crude; the runner loops the lists
+    config: super_complex
+    mode: normal
+    crude: wti_light
+    configs: [cdu_only, hydroskimming, complex, super_complex]
+    modes: [normal, max_gasoline, max_diesel]
+    crudes: [wti_light, mars, cold_lake]
   basis_t: 100                       # t of crude into the CDU
   fuel_gas_gj_per_t: 48
   h2_fuel_gj_per_t: 120              # H2 LHV: a net H2 surplus is burned, valued at gas price
-  fixed_opex_usd_per_t_crude: 15     # allocated to units by Nelson factor x feed
+  fixed_opex_usd_per_t_crude: 15     # default; each config can set its own (allocated by Nelson x feed)
 
   assays:
     wti_light:
@@ -92,13 +118,18 @@ margin_model:
         450-500: [4.0, 0.8825]
         500-550: [2.9, 0.8899]
         550+:    [4.1, 0.9055]
-      cut_props:                     # per-cut properties used by correlations (mass-weighted)
-        65-100:  {n: 40.6, a: 3.3}   # naphthenes / aromatics vol% -> N+2A
+      cut_props:                     # per-cut properties (mass-weighted per stream): n/a -> N+2A, ccr, s wt%
+        65-100:  {n: 40.6, a: 3.3}
         100-150: {n: 52.5, a: 14.7}
-        370-450: {ccr: 0.0}
-        450-500: {ccr: 0.0}
-        500-550: {ccr: 0.1}
-        550+:    {ccr: 2.4}
+        150-200: {s: 0.018}
+        200-250: {s: 0.019}
+        250-300: {s: 0.027}
+        300-350: {s: 0.096}
+        350-370: {s: 0.145}
+        370-450: {ccr: 0.0, s: 0.134}
+        450-500: {ccr: 0.0, s: 0.163}
+        500-550: {ccr: 0.1, s: 0.244}
+        550+:    {ccr: 2.4, s: 0.437}
       # yields: {}                   # optional manual overrides, unit -> {h2_wt, out}
       # densities: {}                # optional crude-specific densities
 
@@ -119,13 +150,19 @@ margin_model:
         450-500: [6.18, 0.9393]
         500-550: [6.02, 0.9534]
         550+:    [25.27, 1.0373]
-      cut_props:
-        65-100:  {n: 26.1, a: 1.47}  # Equinor reports wt%
-        100-150: {n: 33.1, a: 9.07}
-        370-450: {ccr: 0.0}          # MCR (~CCR); 370-450 blank in the assay
-        450-500: {ccr: 0.17}
-        500-550: {ccr: 1.31}
-        550+:    {ccr: 21.62}
+      cut_props:                     # PNA wt%; ccr = MCR (370-450 blank in the assay); s wt%
+        C5-65:   {s: 0.003}
+        65-100:  {n: 26.1, a: 1.47, s: 0.011}
+        100-150: {n: 33.1, a: 9.07, s: 0.045}
+        150-200: {s: 0.192}
+        200-250: {s: 0.481}
+        250-300: {s: 0.922}
+        300-350: {s: 1.567}
+        350-370: {s: 1.885}
+        370-450: {ccr: 0.0,   s: 2.064}
+        450-500: {ccr: 0.17,  s: 2.366}
+        500-550: {ccr: 1.31,  s: 2.728}
+        550+:    {ccr: 21.62, s: 4.568}
 
     cold_lake:                       # heavy-sour proxy for Maya / WCS
       source: ExxonMobil CLKBL23B (19.5 API, 3.87 %S, summer)
@@ -144,13 +181,19 @@ margin_model:
         450-500: [8.2, 0.9724]
         500-550: [7.6, 0.9832]
         550+:    [31.6, 1.0720]
-      cut_props:
-        65-100:  {n: 31.6, a: 4.2}   # wt%
-        100-150: {n: 44.9, a: 21.2}
-        370-450: {ccr: 0.0}          # MCR; blank in the assay, mass balance on 370+ confirms ~0
-        450-500: {ccr: 0.4}
-        500-550: {ccr: 2.9}
-        550+:    {ccr: 28.7}
+      cut_props:                     # PNA wt%; ccr = MCR (370-450 blank, 370+ balance confirms ~0); s wt%
+        C5-65:   {s: 0.024}
+        65-100:  {n: 31.6, a: 4.2,  s: 0.026}
+        100-150: {n: 44.9, a: 21.2, s: 0.081}
+        150-200: {s: 0.344}
+        200-250: {s: 0.79}
+        250-300: {s: 1.39}
+        300-350: {s: 2.18}
+        350-370: {s: 2.78}
+        370-450: {ccr: 0.0, s: 3.14}
+        450-500: {ccr: 0.4, s: 3.47}
+        500-550: {ccr: 2.9, s: 4.13}
+        550+:    {ccr: 28.7, s: 6.74}
 
   # Density (t/m3) of streams NOT made by CDU/VDU (those come from the assay).
   # Streams without a density (utilities, coke) carry no barrels.
@@ -192,7 +235,37 @@ margin_model:
   # Config = which units exist + where each stream goes (fractions of the stream).
   # A stream not listed here, or routed < 100 %, is sold at its price_deck price.
   configs:
-    super_complex:
+    cdu_only:                        # topping: everything sold as cut
+      fixed_opex_usd_per_t_crude: 4
+      units: [CDU]
+      routing:
+        crude: {CDU: 1.0}
+    hydroskimming:                   # CDU + naphtha/distillate upgrading; atm residue sold as fuel oil
+      fixed_opex_usd_per_t_crude: 7
+      units: [CDU, NHT, ISOM, REF, KHT, DHT]
+      routing:
+        crude:           {CDU: 1.0}
+        lsr:             {ISOM: 1.0}
+        hsr:             {NHT: 1.0}
+        kero:            {KHT: 1.0}
+        sr_gasoil:       {DHT: 1.0}
+        treated_naphtha: {REF: 1.0}
+    complex:                         # cracking: + VDU, FCC, ALKY; vacuum residue sold as fuel oil
+      fixed_opex_usd_per_t_crude: 11
+      units: [CDU, VDU, NHT, ISOM, REF, KHT, DHT, FCC, ALKY]
+      routing:
+        crude:           {CDU: 1.0}
+        ar:              {VDU: 1.0}
+        lsr:             {ISOM: 1.0}
+        hsr:             {NHT: 1.0}
+        kero:            {KHT: 1.0}
+        sr_gasoil:       {DHT: 1.0}
+        vgo:             {FCC: 1.0}
+        treated_naphtha: {REF: 1.0}
+        lco:             {DHT: 1.0}
+        fcc_c4:          {ALKY: 1.0}
+    super_complex:                   # coking + hydrocracking
+      fixed_opex_usd_per_t_crude: 15
       units: [CDU, VDU, NHT, ISOM, REF, KHT, DHT, FCC, ALKY, HC, COKER]
       routing:
         crude:            {CDU: 1.0}
@@ -259,3 +332,33 @@ margin_model:
         #   coke = 1.6*CCR = 3.85 ; C4- gas = 7.8 + 0.144*CCR = 8.15 (split 60/40 fuel gas/LPG)
         #   naphtha = 11.29 + 0.343*CCR = 12.1 ; gasoil = rest = 75.9
         COKER: {h2_wt: 0.0, out: {fuel_gas: 4.9, lpg: 3.25, coker_naphtha: 12.1, coker_gasoil: 75.9, petcoke: 3.85}}
+
+    # Max modes inherit `normal` and override only what moves: some cut points
+    # (listed streams replace normal's) and the yields of FCC, HC, REF.
+    max_gasoline:
+      inherits: normal
+      cdu_cuts:                      # heavy naphtha end 150 -> ~175 C; diesel end 370 -> 350 C (more FCC feed)
+        hsr:       [65-100, 100-150, {150-200: 0.5}]
+        kero:      [{150-200: 0.5}, 200-250]
+        sr_gasoil: [250-300, 300-350]
+        ar:        [350-370, 370-450, 450-500, 500-550, 550+]
+      vdu_cuts:
+        vgo:       [350-370, 370-450, 450-500, 500-550]
+        vr:        [550+]
+      yields:
+        FCC: {h2_wt: 0.0, out: {fuel_gas: 4.0, lpg: 7.0, fcc_c4: 11.5, fcc_gasoline: 55.0, lco: 12.5, slurry: 4.5, fcc_coke: 5.5}}      # high severity, gasoline mode
+        HC:  {h2_wt: 2.8, out: {fuel_gas: 3.5, lpg: 7.0, hc_light_naphtha: 15.0, hc_heavy_naphtha: 30.0, jet_hc: 20.0, ulsd_hc: 24.0, uco: 3.3}}   # naphtha mode
+        REF: {h2_wt: 0.0, out: {reformate: 81.0, hydrogen: 3.3, lpg: 7.2, fuel_gas: 8.5}}   # higher severity (RON ~100)
+    max_diesel:
+      inherits: normal
+      cdu_cuts:                      # heavy naphtha end 150 -> ~140 C (into kero); diesel end 370 -> ~390 C
+        hsr:       [65-100, {100-150: 0.8}]
+        kero:      [{100-150: 0.2}, 150-200, 200-250]
+        sr_gasoil: [250-300, 300-350, 350-370, {370-450: 0.25}]
+        ar:        [{370-450: 0.75}, 450-500, 500-550, 550+]
+      vdu_cuts:
+        vgo:       [{370-450: 0.75}, 450-500, 500-550]
+        vr:        [550+]
+      yields:
+        FCC: {h2_wt: 0.0, out: {fuel_gas: 3.0, lpg: 5.0, fcc_c4: 8.0, fcc_gasoline: 45.0, lco: 25.0, slurry: 9.0, fcc_coke: 5.0}}       # low severity, LCO mode
+        HC:  {h2_wt: 2.5, out: {fuel_gas: 2.5, lpg: 3.5, hc_light_naphtha: 6.0, hc_heavy_naphtha: 9.0, jet_hc: 22.0, ulsd_hc: 55.0, uco: 4.5}}     # distillate mode

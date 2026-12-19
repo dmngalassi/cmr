@@ -27,6 +27,7 @@ from utils.savers import save_formatted_parquet
 M3_PER_BBL = 0.158987
 BALANCE_COLUMNS = ["unit", "stream", "direction", "wt_pct_feed", "t", "bbl", "density"]
 TOL = 1e-6
+MIN_PROP_COVERAGE = 0.7   # a stream property is used if cuts carrying it are >= 70% of its mass
 
 
 # ----------------------------------------------------------------------------
@@ -35,6 +36,19 @@ TOL = 1e-6
 def load_refining_cfg() -> dict:
     with (get_config_root() / "refining.yaml").open(encoding="utf-8") as file:
         return yaml.safe_load(file)
+
+
+def resolve_mode(mm: dict, mode: str) -> dict:
+    """Mode config with inheritance: `inherits: normal` copies the parent, then the
+    child's cdu_cuts / vdu_cuts (per stream) and yields (per unit) replace the parent's."""
+    cfg = mm["modes"][mode]
+    if "inherits" not in cfg:
+        return cfg
+    parent = resolve_mode(mm, cfg["inherits"])
+    merged = {**parent, **{k: v for k, v in cfg.items() if k not in ("inherits", "cdu_cuts", "vdu_cuts", "yields")}}
+    for key in ("cdu_cuts", "vdu_cuts", "yields"):
+        merged[key] = {**parent.get(key, {}), **cfg.get(key, {})}
+    return merged
 
 
 def output_dir(config: str, mode: str, crude: str) -> Path:
@@ -93,6 +107,8 @@ def _blend(masses: dict, cut_list: list) -> tuple[float, float]:
 
 def _stream_props(assay: dict, masses: dict, stream_cuts: dict) -> dict[str, dict]:
     """Mass-weighted cut properties per stream, e.g. {"vr": {"ccr": 2.4}, "hsr": {"n2a": 68}}.
+    Uses the cuts that carry the property if they cover >= 70% of the stream mass
+    (e.g. max-gasoline naphtha includes half of 150-200, which has no PNA).
     N+2A is built from n and a when both are given."""
     cut_props = assay.get("cut_props", {})
     out = {}
@@ -100,10 +116,12 @@ def _stream_props(assay: dict, masses: dict, stream_cuts: dict) -> dict[str, dic
         parts = _parse_cuts(cut_list)
         names = {k for c, _ in parts for k in cut_props.get(c, {})}
         props = {}
+        total = sum(masses[c][0] * f for c, f in parts)
         for name in names:
-            if all(name in cut_props.get(c, {}) for c, _ in parts):   # only if every cut has it
-                w = sum(masses[c][0] * f for c, f in parts)
-                props[name] = sum(masses[c][0] * f * cut_props[c][name] for c, f in parts) / w
+            have = [(c, f) for c, f in parts if name in cut_props.get(c, {})]
+            w = sum(masses[c][0] * f for c, f in have)
+            if w >= MIN_PROP_COVERAGE * total:   # cuts with the property cover enough of the stream
+                props[name] = sum(masses[c][0] * f * cut_props[c][name] for c, f in have) / w
         if "n" in props and "a" in props:
             props["n2a"] = props["n"] + 2 * props["a"]
         out[stream] = props
@@ -203,7 +221,7 @@ def _apply_crude_effect(specs: dict, mm: dict, props: dict, crude: str) -> dict:
 # ----------------------------------------------------------------------------
 def _unit_specs(mm: dict, config: str, mode: str, crude: str) -> tuple[dict, dict]:
     """unit -> {"h2_wt": x, "out": {stream: wt%}} for the units of the config, plus densities."""
-    mode_cfg = mm["modes"][mode]
+    mode_cfg = resolve_mode(mm, mode)
     assay = mm["assays"][crude]
     cdu_out, vdu_out, assay_dens, props = assay_yields(assay, mode_cfg)
 
