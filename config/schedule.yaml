@@ -55,7 +55,7 @@ jobs:
     days: [wed, thu, fri]
     outputs: ["data/eia/weekly/detailed/*.parquet"]
 
-  # ---------------- EIA monthly (STEO / PSM / international) ----------------
+  # ---------------- EIA monthly (STEO / PSM / international / Spot Prices) ----------------
   eia_demand:
     run: [fetchers.snd.eia.fetch_eia_demand:run_eia_demand]
     outputs: ["data/eia/monthly/demand.parquet"]
@@ -76,6 +76,10 @@ jobs:
     run: [fetchers.snd.eia.fetch_eia_production:run_eia_production]
     outputs: ["data/eia/monthly/production.parquet"]
 
+  eia_spot:
+    run: [fetchers.prices.fetch_eia_spot:run_eia_spot]
+    days: [wed, thu]
+    outputs: ["data/eia/spot/raw.parquet"]
   # ---------------- JODI (around the 17th-20th) ----------------
   jodi_inventories:
     run: [fetchers.snd.jodi.fetch_jodi_inventories:run_jodi_closing_stocks]
@@ -83,3 +87,5 @@ jobs:
   jodi_production:
     run: [fetchers.snd.jodi.fetch_jodi_production:run_jodi_production]
     outputs: ["data/jodi/production/*.parquet", "data/jodi/other_sources/*.parquet"]
+  
+  

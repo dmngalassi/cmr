@@ -1,0 +1,8 @@
+eia_spot:
+  RWTC:                     {route: petroleum/pri/spt,   uom: USD/bbl}
+  RBRTE:                    {route: petroleum/pri/spt,   uom: USD/bbl}
+  EER_EPMRU_PF4_RGC_DPG:    {route: petroleum/pri/spt,   uom: USD/gal}
+  EER_EPD2DXL0_PF4_RGC_DPG: {route: petroleum/pri/spt,   uom: USD/gal}
+  EER_EPJK_PF4_RGC_DPG:     {route: petroleum/pri/spt,   uom: USD/gal}
+  EER_EPLLPA_PF4_Y44MB_DPG: {route: petroleum/pri/spt,   uom: USD/gal}
+  RNGWHHD:                  {route: natural-gas/pri/fut, uom: USD/MMBtu}
