@@ -1,6 +1,6 @@
 # Backlog: refinery margin engine
 
-Source: report v1 (`reports/04_refinery_margin_model.pdf`) review, 20-12-2026.
+Source: report v1 (`reports/04_refinery_margin_model.pdf`) review, 20-12-2026. Prices/data items from IMP-013 on (21-12-2026).
 
 | Id | Topic | Problem in v1 | Proposed approach | Prio | Status |
 |---|---|---|---|---|---|
@@ -16,3 +16,11 @@ Source: report v1 (`reports/04_refinery_margin_model.pdf`) review, 20-12-2026.
 | IMP-010 | Blending | No blending model | After IMP-005: LP blend of gasoline and diesel pools | P3 | open |
 | IMP-011 | Crude–config blockers | Any crude runs in any config | Rules like "WTI too light for coker", min/max API and S per config | P3 | open |
 | IMP-012 | Barchart Premier trial download (started 20-12-2026, cancel ~15-01-2027) | Need market history for crude diffs, fuel oil, NGLs, Gulf products | Download continuous nearby (+ next 12 contracts if budget) for: P1 IH1 (WTI Houston vs WTI TM), JYV (Mars vs WTI TM), JYX (Mars cal swap), IWG (WCS Hardisty), LLS vs WTI, WTI Midland vs WTI, WCS Houston if listed, USGC HSFO 3%, 1% FO, 0.5% VLSFO; P2 Mt Belvieu propane/butane/isobutane/natural gasoline, USGC CBOB/87/premium, USGC jet, USGC ULSD; P3 naphtha swap, Dubai vs Brent, ASCI. Save to data_raw_manual/barchart/ (outside data/) | P1 | in progress |
+| IMP-013 | Prices restructure step 1–2 (provider trees → `data/prices/{live,historical}`, stitch, Drive backup) | Live prices had 7 weeks of history; Barchart separate; raw backed up to Sheets only | Copy + paths flip, `stitch_live.py`, preliminary → final upgrade, Drive backup. See LOG 21-12-2026 | P1 | done |
+| IMP-014 | Step 3: switch research to `live` | Strategies, backtest, book, CTA models and dashboard defaults still on `eia_historical` | Point `config/models.yaml`, strategies/book configs and dashboard loaders at `live`; re-check IS/OOS split (rules/trading.md forbids splicing EIA → finzdata; Barchart now fills that gap) | P1 | open |
+| IMP-015 | Single prices runner | Price steps listed twice (`run_prices_pipeline.py` and `schedule.yaml`) and can drift | At the end of step 3: `run_prices_pipeline` becomes a wrapper of `run_daily(only=[prices jobs], force=True)` | P2 | open |
+| IMP-016 | Step 4: cleanup | `barchart` alias, EIA historical tree, old-path docstrings | Rename alias, retire or keep EIA as reference, fix docstrings/comments citing `data/tickers`, `data/barchart/tickers` | P3 | open |
+| IMP-017 | Delete old price trees | `data/tickers`, `data/finzdata/tickers`, `data/barchart/tickers` no longer written | Delete by hand after a few clean daily runs on `data/prices/` | P3 | open |
+| IMP-018 | finzdata free key window | Free key returns only the last 30 days; a missed week of runs loses data for good | Keep daily Drive backup; monitor run_daily logs; consider paid plan or second source | P1 | open |
+| IMP-019 | Barchart-only tickers frozen | GO, NG, DUB, MUR, regional grades and diffs stop at 18-12-2026 (no live source) | Find a daily source per ticker or accept them as history only | P2 | open |
+| IMP-020 | Barchart data gaps | Missing curve months / contracts (`logs/barchart_curve_gaps_2026-12-21.csv`; noted in thread: IWUX26, JE5Q22, DB back months, JMM batch 14) | Re-download where the trial allows (before ~15-01-2027), else document and mask | P2 | open |
