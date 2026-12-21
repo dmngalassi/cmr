@@ -214,7 +214,7 @@ roots:
     roll_rule: cl_calendar
     first_contract: F17
     valid_from: null
-    qc_notes: IWUX26 truncated at year-end
+    qc_notes: IWUX26 truncated at year-end; fix in IWU/15.csv (not loaded yet)
   JE5:
     ticker: LLS_CL
     name: LLS vs WTI TM (Argus)
@@ -233,7 +233,7 @@ roots:
     roll_rule: cl_calendar
     first_contract: F17
     valid_from: null
-    qc_notes: JE5Q22 truncated
+    qc_notes: JE5Q22 truncated; fix in JE5/15.csv (not loaded yet)
   JYV:
     ticker: MARS_CL
     name: Mars vs WTI TM (Argus)
@@ -307,7 +307,7 @@ roots:
     roll_rule: month_start
     first_contract: F15
     valid_from: null
-    qc_notes: batch 14 pending; mostly zero volume (marks)
+    qc_notes: batch 14 downloaded (JMM/14.csv, not loaded yet); mostly zero volume (marks)
   JB0:
     ticker: C3_MB
     name: Mont Belvieu LDH Propane (OPIS)
@@ -342,3 +342,250 @@ roots:
     roll_rule: month_start
     first_contract: F15
     valid_from: null
+
+  # ---------- added 21-12-2026: new Barchart batches (not loaded yet) ----------
+  # All CME/NYMEX monthly-average swap futures, 14 batches each. exchange_code = CME code
+  # (Barchart root minus 'J') — FLAG: IID/IIE codes not verified. $/t to_bbl factors
+  # are proposals: naphtha 8.9, Eurobob 8.33, fuel oil 6.35 bbl/t.
+
+  # ---------- crude: Dubai / Brent-Dubai / WTS ----------
+  JDC:
+    ticker: DUB_CAL
+    name: Dubai Crude Calendar Swap (Platts)
+    description: monthly avg of Platts Dubai; history from 2016, extends DUB (DS, from V22) back
+    exchange: NYMEX
+    exchange_code: DC
+    asset_class: crude
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+    qc_notes: mostly zero volume (marks); keep separate from DUB, cross-check on overlap
+  JDB:
+    ticker: EFS
+    name: Brent-Dubai EFS Swap (Platts)
+    description: Brent vs Dubai spread swap; value = Brent − Dubai
+    exchange: NYMEX
+    exchange_code: DB
+    asset_class: crude
+    kind: spread
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+    qc_notes: cross-check only; patchy contracts (no F24), last print 09-12-2026
+  JFH:
+    ticker: WTS_CL
+    name: WTI vs WTS (Argus) Trade Month
+    description: West Texas Sour diff vs WTI trade month
+    exchange: NYMEX
+    exchange_code: FH
+    asset_class: crude
+    kind: diff
+    leg_vs: CL                  # value = this − CL
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: cl_calendar      # M1 = first unexpired trade month
+    first_contract: F17
+    valid_from: null
+    qc_notes: flat identical marks 25-09-2026 kept on purpose (no QC filter)
+
+  # ---------- USGC NGLs (OPIS) ----------
+  JD0:
+    ticker: C4_MB
+    name: Mont Belvieu Normal Butane (OPIS)
+    exchange: NYMEX
+    exchange_code: D0
+    asset_class: ngl
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 42000
+    contract_uom: gal
+    price_uom: USD/gal
+    to_bbl: 42
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+  J8I:
+    ticker: IC4_MB
+    name: Mont Belvieu Iso-Butane (OPIS)
+    exchange: NYMEX
+    exchange_code: 8I
+    asset_class: ngl
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 42000
+    contract_uom: gal
+    price_uom: USD/gal
+    to_bbl: 42
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+
+  # ---------- Europe (Platts, USD/t) ----------
+  JUN:
+    ticker: NAP_NWE
+    name: Naphtha Cargoes CIF NWE (Platts)
+    exchange: NYMEX
+    exchange_code: UN
+    asset_class: naphtha
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: t
+    price_uom: USD/t
+    to_bbl: 0.1124              # 1/8.9 bbl/t — FLAG: confirm
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+  J7H:
+    ticker: EBOB_NWE
+    name: Eurobob Oxy NWE Barges (Argus)
+    exchange: NYMEX
+    exchange_code: 7H
+    asset_class: gasoline
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: t
+    price_uom: USD/t
+    to_bbl: 0.1200              # 1/8.33 bbl/t — FLAG: confirm
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+    qc_notes: x/100 ticks Dec-2016 dropped from outright by qc.spike_ratio
+    qc: {spike_ratio: 20}
+  IID:
+    ticker: FO05_RDAM
+    name: 0.5% Fuel Oil Barges FOB Rotterdam (Platts)
+    description: marine VLSFO; history from 2020 (IMO 2020)
+    exchange: ICE
+    exchange_code: MF3         # FLAG: verify CME code
+    asset_class: resid
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: t
+    price_uom: USD/t
+    to_bbl: 0.1575              # 1/6.35 bbl/t — FLAG: confirm
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F21
+    valid_from: null
+
+  # ---------- Asia (Platts) ----------
+  JSG:
+    ticker: GO_SG
+    name: Singapore Gasoil 10ppm (Platts)
+    exchange: NYMEX
+    exchange_code: SG
+    asset_class: distillate
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+    qc_notes: last print 17-12-2026 (one day behind other roots)
+  J1N:
+    ticker: GAS92_SG
+    name: Singapore Mogas 92 Unleaded (Platts)
+    exchange: NYMEX
+    exchange_code: 1N
+    asset_class: gasoline
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+  JSE:
+    ticker: FO380_SG
+    name: Singapore Fuel Oil 380cst (Platts)
+    exchange: NYMEX
+    exchange_code: SE
+    asset_class: resid
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: t
+    price_uom: USD/t
+    to_bbl: 0.1575              # 1/6.35 bbl/t — FLAG: confirm
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+  IIE:
+    ticker: FO05_SG
+    name: Singapore 0.5% Marine Fuel (Platts)
+    description: marine VLSFO; history from 2020 (IMO 2020)
+    exchange: ICE
+    exchange_code: MF4         # FLAG: verify CME code
+    asset_class: resid
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: t
+    price_uom: USD/t
+    to_bbl: 0.1575              # 1/6.35 bbl/t — FLAG: confirm
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F21
+    valid_from: null
+  JJA:
+    ticker: NAP_MOPJ
+    name: Japan C&F Naphtha (Platts MOPJ)
+    exchange: NYMEX
+    exchange_code: JA
+    asset_class: naphtha
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: t
+    price_uom: USD/t
+    to_bbl: 0.1124              # 1/8.9 bbl/t — FLAG: confirm
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F17
+    valid_from: null
+  # JUB (Dated Brent) skipped: unusable (32 contracts from F26).

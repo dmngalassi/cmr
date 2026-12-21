@@ -4,9 +4,9 @@ Reads/writes data/barchart/tickers/<ticker>/px/{fixed,radj,vol,var,...}
 using the same calculators as the live pipeline, with source="barchart"
 and roll calendars from config/expiry_barchart.yaml.
 
-    1. load      : CSVs -> raw.parquet (append-only)     all 17 Barchart roots
-    2. stdize    : raw -> fixed outright/oi/volume       all 17 roots
-    3. expiries  : build config/expiry_barchart.yaml     all 17 roots
+    1. load      : CSVs -> raw.parquet (append-only)     all roots in barchart.yaml
+    2. stdize    : raw -> fixed outright/oi/volume       all roots in barchart.yaml
+    3. expiries  : build config/expiry_barchart.yaml     all roots in barchart.yaml
     4. calcs     : spreads, time spreads, roll adjust, vol/VaR, technicals
                    ONLY on TICKERS below (main contracts + their spreads).
                    Swaps/diffs stay fixed-only (refining model aligns on matkey).
