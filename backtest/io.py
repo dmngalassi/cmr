@@ -9,15 +9,12 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
-from utils.paths import get_config_root, get_data_root, get_tickers_root
+from utils.paths import PRICE_SOURCES, check_source, get_config_root, get_data_root, get_px_root
 from utils.savers import save_formatted_parquet
 
 
-# source name -> price tree under data/tickers/<T>/
-PX_DIRS = {
-    "eia_historical": "px/eia_historical",
-    "live": "px",
-}
+# Price sources are defined once in utils.paths.PRICE_SOURCES.
+PX_DIRS = PRICE_SOURCES  # backward-compatible name (keys = source names)
 
 DATE_FORMAT = "%d-%m-%Y"
 
@@ -119,7 +116,7 @@ def load_px(ticker: str, source: str, layer: str, dataset: str) -> pd.DataFrame:
     Adds _date (Timestamp); matkey zero-padded str, mseries int, value float.
     """
     _check_source(source)
-    path = get_tickers_root() / ticker / PX_DIRS[source] / layer / f"{dataset}.parquet"
+    path = get_px_root(ticker, source) / layer / f"{dataset}.parquet"
     if not path.exists():
         raise FileNotFoundError(f"Missing input: {path}")
 
@@ -146,5 +143,4 @@ def save_table(df: pd.DataFrame, path: Path, columns: list[str]) -> Path:
 
 
 def _check_source(source: str):
-    if source not in PX_DIRS:
-        raise ValueError(f"Unknown source '{source}'. Choose from {list(PX_DIRS)}.")
+    check_source(source)

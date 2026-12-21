@@ -4,7 +4,7 @@ EIA stopped publishing NYMEX futures prices after 05-04-2024, so this data
 is frozen: run it once, by hand. It is NOT part of the daily prices pipeline.
 
 Output (new file only, never overwritten):
-    data/tickers/{CL,RB,HO}/px/eia_historical/fixed/raw.parquet
+    <eia_historical px root>/{CL,RB,HO}/fixed/raw.parquet  (utils.paths.get_px_root)
 
 Requires EIA_API_KEY in the project .env file.
 
@@ -21,10 +21,11 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
-from utils.paths import get_project_root, get_tickers_root
+from utils.paths import get_project_root, get_px_root
 from utils.savers import save_formatted_parquet
 
 
+SOURCE = "eia_historical"
 EIA_URL = "https://api.eia.gov/v2/petroleum/pri/fut/data/"
 # Facet name for petroleum routes. If EIA returns no rows, check the route's
 # metadata (same URL without /data/) and adjust here.
@@ -172,14 +173,12 @@ def _build_root_frame(api_key: str, root: str) -> pd.DataFrame:
 
 
 def run_eia_historical(roots: tuple[str, ...] = ("CL", "RB", "HO")):
-    """Backfill EIA NYMEX futures history to px/eia_historical/fixed/raw.parquet."""
+    """Backfill EIA NYMEX futures history to <eia_historical px>/fixed/raw.parquet."""
     load_dotenv(get_project_root() / ".env")
 
     api_key = os.getenv("EIA_API_KEY")
     if not api_key:
         raise ValueError("EIA_API_KEY was not found in the project .env file.")
-
-    tickers_root = get_tickers_root()
 
     for root in roots:
         if root not in EIA_SERIES:
@@ -188,7 +187,7 @@ def run_eia_historical(roots: tuple[str, ...] = ("CL", "RB", "HO")):
             )
 
         output_path = (
-            tickers_root / root / "px" / "eia_historical" / "fixed" / "raw.parquet"
+            get_px_root(root, SOURCE) / "fixed" / "raw.parquet"
         )
 
         # Frozen history: never overwrite an existing backfill.

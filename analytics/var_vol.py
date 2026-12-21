@@ -1,7 +1,7 @@
 import pandas as pd
 import yaml
 
-from utils.paths import get_config_root, get_tickers_root
+from utils.paths import get_config_root, get_px_root
 from utils.savers import save_formatted_parquet
 
 
@@ -24,7 +24,7 @@ METRIC_OUTPUT_FOLDERS = {
 
 
 def run_rolling_var_vol_calc(
-    px_dir: str = "px",
+    source: str = "live",
     roots: list[str] | None = None,
     datasets: list[str] | None = None,
 ):
@@ -33,8 +33,8 @@ def run_rolling_var_vol_calc(
     One file per configured window: px/vol/vol<w>/<dataset>.parquet and
     px/var/var<w>/<dataset>.parquet.
 
-    Defaults reproduce the daily pipeline. px_dir points at another price
-    tree (e.g. "px/eia_historical"); roots/datasets override the yaml lists.
+    Defaults reproduce the daily pipeline. source picks the price
+    tree (see utils.paths.PRICE_SOURCES); roots/datasets override the yaml lists.
     """
     with (get_config_root() / "analytics.yaml").open(
         encoding="utf-8"
@@ -42,7 +42,6 @@ def run_rolling_var_vol_calc(
         analytics_config = yaml.safe_load(file)
 
     metrics_config = analytics_config["metrics"]
-    tickers_root = get_tickers_root()
 
     for metric_name, metric_config in metrics_config.items():
         if metric_name not in METRIC_OUTPUT_FOLDERS:
@@ -70,9 +69,7 @@ def run_rolling_var_vol_calc(
         for root in metric_roots:
             for dataset in metric_datasets:
                 input_path = (
-                    tickers_root
-                    / root
-                    / px_dir
+                    get_px_root(root, source)
                     / source_layer
                     / f"{dataset}.parquet"
                 )
@@ -125,9 +122,7 @@ def run_rolling_var_vol_calc(
                         metric_name=metric_name,
                         window=window,
                         output_path=(
-                            tickers_root
-                            / root
-                            / px_dir
+                            get_px_root(root, source)
                             / output_folder
                             / f"{output_folder}{window}"
                             / f"{dataset}.parquet"

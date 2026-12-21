@@ -1,8 +1,8 @@
 """Standardize the EIA NYMEX futures backfill into the standard price format.
 
-Input : data/tickers/{CL,RB,HO}/px/eia_historical/fixed/raw.parquet
+Input : <eia_historical px root>/{CL,RB,HO}/fixed/raw.parquet
         (from fetchers/prices/fetch_eia_historical.py)
-Output: data/tickers/{CL,RB,HO}/px/eia_historical/fixed/outright.parquet
+Output: <eia_historical px root>/{CL,RB,HO}/fixed/outright.parquet
         columns: valuedate, asof, type, matkey, mseries, value, uom
 
 EIA only gives contract numbers (1-4), so matkey is derived from the
@@ -24,7 +24,7 @@ import pandas as pd
 import yaml
 
 from utils.expiry_rules import EXPIRY_RULES, expiry_calendar
-from utils.paths import get_config_root, get_tickers_root
+from utils.paths import get_config_root, get_px_root
 from utils.savers import save_formatted_parquet
 
 
@@ -38,7 +38,7 @@ STANDARD_COLUMNS = [
     "uom",
 ]
 
-PX_DIR = ("px", "eia_historical", "fixed")
+SOURCE = "eia_historical"
 MIN_VALUEDATE = pd.Timestamp("2015-01-01")
 
 
@@ -53,15 +53,14 @@ def _assign_matkeys(
 
 
 def run_stdize_eia_historical():
-    """Standardize EIA NYMEX history to px/eia_historical/fixed/outright.parquet."""
+    """Standardize EIA NYMEX history to <eia_historical px>/fixed/outright.parquet."""
     with (get_config_root() / "futures.yaml").open(encoding="utf-8") as file:
         futures_config = yaml.safe_load(file)
 
     asof = date.today().strftime("%d-%m-%Y")
-    tickers_root = get_tickers_root()
 
     for root in EXPIRY_RULES:
-        folder = tickers_root.joinpath(root, *PX_DIR)
+        folder = get_px_root(root, SOURCE) / "fixed"
         raw_path = folder / "raw.parquet"
         output_path = folder / "outright.parquet"
 

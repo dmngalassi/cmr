@@ -3,7 +3,7 @@ from datetime import date
 import pandas as pd
 import yaml
 
-from utils.paths import get_config_root, get_tickers_root
+from utils.paths import get_config_root, get_px_root
 from utils.savers import save_formatted_parquet
 
 
@@ -19,14 +19,14 @@ STANDARD_COLUMNS = [
 
 
 def run_technicals_calc(
-    px_dir: str = "px",
+    source: str = "live",
     roots: list[str] | None = None,
     datasets: list[str] | None = None,
 ):
     """Calculate configured technical indicators for all available mseries.
 
-    Defaults reproduce the daily pipeline. px_dir points at another price
-    tree (e.g. "px/eia_historical"); roots/datasets override the yaml lists.
+    Defaults reproduce the daily pipeline. source picks the price
+    tree (see utils.paths.PRICE_SOURCES); roots/datasets override the yaml lists.
     """
     config_path = get_config_root() / "analytics.yaml"
 
@@ -49,15 +49,12 @@ def run_technicals_calc(
     if macd_fast >= macd_slow:
         raise ValueError("MACD fast_period must be less than slow_period.")
 
-    tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
 
     for root in roots:
         for dataset in datasets:
             input_path = (
-                tickers_root
-                / root
-                / px_dir
+                get_px_root(root, source)
                 / source_layer
                 / f"{dataset}.parquet"
             )
@@ -108,9 +105,7 @@ def run_technicals_calc(
                 )
 
                 output_path = (
-                    tickers_root
-                    / root
-                    / px_dir
+                    get_px_root(root, source)
                     / "sma"
                     / f"sma{period}"
                     / f"{dataset}.parquet"
@@ -166,9 +161,7 @@ def run_technicals_calc(
                 result["value"] = values.round(3).to_numpy()
 
                 output_path = (
-                    tickers_root
-                    / root
-                    / px_dir
+                    get_px_root(root, source)
                     / "macd"
                     / macd_folder
                     / component
@@ -222,9 +215,7 @@ def run_technicals_calc(
             result["uom"] = "index"
 
             output_path = (
-                tickers_root
-                / root
-                / px_dir
+                get_px_root(root, source)
                 / "rsi"
                 / f"rsi{rsi_period}"
                 / f"{dataset}.parquet"

@@ -89,7 +89,7 @@ def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
 
     if df.empty and not output_path.exists():
         raise ValueError(
-            f"FinzData returned no rows and {output_path} does not exist."
+            f"No rows to save and {output_path} does not exist."
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,7 +135,8 @@ def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
         new_rows = new_data.drop(columns=date_key)
         combined = new_rows.reset_index(drop=True)
 
-    combined.to_parquet(output_path, index=False)
+    # Atomic write (temp file + os.replace): the raw file is irreplaceable.
+    _save_parquet(combined, output_path, index=False)
 
     added_by_contract = (
         new_rows.groupby("contract").size().sort_index().astype(int).to_dict()

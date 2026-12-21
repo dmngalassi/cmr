@@ -17,8 +17,7 @@ import streamlit as st
 import yaml
 from plotly.subplots import make_subplots
 
-from backtest.io import PX_DIRS
-from utils.paths import get_config_root, get_data_root, get_tickers_root
+from utils.paths import get_config_root, get_data_root, get_px_root
 
 
 EXIT_COLORS = {
@@ -427,7 +426,7 @@ def render_sst_results_section():
     _chart_equity(pnl, f"{ticker} {strategy}/{param_set} {dataset} M{mseries} — equity ({sample})")
 
     # --- Trades on price
-    price_path = get_tickers_root() / ticker / PX_DIRS[source] / "radj" / f"{dataset}.parquet"
+    price_path = get_px_root(ticker, source) / "radj" / f"{dataset}.parquet"
     price = _load(price_path)
     if price.empty:
         st.info(f"radj price not found: {price_path}")

@@ -3,8 +3,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from backtest.io import PX_DIRS
-from utils.paths import get_data_root, get_tickers_root
+from utils.paths import get_data_root, get_px_root
 
 
 @st.cache_data(show_spinner=False)
@@ -47,10 +46,8 @@ def _load_cached(file_path: Path) -> pd.DataFrame:
 
 
 def _px_root(ticker: str, source: str) -> Path:
-    """data/tickers/<T>/px (live) or data/tickers/<T>/px/eia_historical."""
-    if source not in PX_DIRS:
-        raise ValueError(f"Unknown price source '{source}'. Choose from {list(PX_DIRS)}.")
-    return get_tickers_root() / ticker / PX_DIRS[source]
+    """px root of <ticker> for a price source (utils.paths.PRICE_SOURCES)."""
+    return get_px_root(ticker, source)
 
 
 def load_price_data(

@@ -1,0 +1,344 @@
+# config/barchart.yaml — Barchart contract-strip metadata (IMP-012)
+# One block per Barchart root. Read by: move script (step 2) + standardizer (step 3).
+# CSV folder: env var BARCHART_SRC_DIR (.env), e.g. ...\Desktop\barchart_data
+
+defaults:
+  source: barchart
+  frequency: daily
+  csv:
+    columns: [Symbol, Time, Open, High, Low, Latest, Change, "%Change", Volume, "Open Int"]
+    date_format: "%Y-%m-%d"
+    skipfooter: 1              # 'Downloaded from Barchart.com'
+  measure_uom: {oi: noc, volume: noc}
+  # Standardizer (stdize_barchart): curve depth kept per day, by pricing type.
+  max_mseries: {futures: 18, monthly_avg_swap: 12}   # per-root override: max_mseries: N
+  # Curve starts when the first downloaded contract becomes the front month:
+  # LTD(first) - (LTD(second) - LTD(first)) + start_buffer_days.
+  start_buffer_days: 5
+  # Roll calendars (utils/barchart_expiries.py -> config/expiry_barchart.yaml):
+  #   ltd         : real last trade date (official expiry.yaml > observed in raw > rule)
+  #   cl_calendar : CL's last trade date for the same matkey (WTI trade-month diffs)
+  #   month_start : roll out on the 1st business day of the contract month (avg swaps)
+  # Per-root expiry_rule_code picks the rule in utils/expiry_rules.RULE_FUNCS.
+
+roots:
+  # ---------- outright futures ----------
+  CL:
+    ticker: CL
+    name: WTI Light Sweet Crude
+    description: NYMEX WTI Cushing, physically delivered
+    exchange: NYMEX
+    exchange_code: CL
+    asset_class: crude
+    kind: outright              # outright | diff | spread
+    settlement: physical        # physical | financial
+    pricing: futures            # futures | monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1                   # price × to_bbl → USD/bbl
+    expiry_rule: 3 bdays before 25th of month prior
+    roll_rule: ltd
+    expiry_rule_code: cl
+    first_contract: F15
+    valid_from: null            # drop rows before this date (root reuse)
+  CB:
+    ticker: B                   # matches existing data/tickers/B
+    name: ICE Brent
+    description: ICE Brent futures, cash-settled vs ICE Brent Index
+    exchange: ICE
+    exchange_code: B
+    asset_class: crude
+    kind: outright
+    settlement: financial
+    pricing: futures
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of 2nd month before delivery
+    roll_rule: ltd
+    expiry_rule_code: brent
+    first_contract: F15
+    valid_from: null
+  RB:
+    ticker: RB
+    name: RBOB Gasoline
+    description: NYMEX RBOB NYH
+    exchange: NYMEX
+    exchange_code: RB
+    asset_class: gasoline
+    kind: outright
+    settlement: physical
+    pricing: futures
+    contract_size: 42000
+    contract_uom: gal
+    price_uom: USD/gal
+    to_bbl: 42
+    expiry_rule: last bday of month prior
+    roll_rule: ltd
+    expiry_rule_code: product
+    first_contract: F15
+    valid_from: null
+  HO:
+    ticker: HO
+    name: NY Harbor ULSD
+    description: NYMEX ULSD (ex heating oil)
+    exchange: NYMEX
+    exchange_code: HO
+    asset_class: distillate
+    kind: outright
+    settlement: physical
+    pricing: futures
+    contract_size: 42000
+    contract_uom: gal
+    price_uom: USD/gal
+    to_bbl: 42
+    expiry_rule: last bday of month prior
+    roll_rule: ltd
+    expiry_rule_code: product
+    first_contract: F15
+    valid_from: null
+  NG:
+    ticker: NG
+    name: Henry Hub Natural Gas
+    description: NYMEX Henry Hub
+    exchange: NYMEX
+    exchange_code: NG
+    asset_class: natgas
+    kind: outright
+    settlement: physical
+    pricing: futures
+    contract_size: 10000
+    contract_uom: MMBtu
+    price_uom: USD/MMBtu
+    to_bbl: null                # not a liquid
+    expiry_rule: 3 bdays before 1st of delivery month
+    roll_rule: ltd
+    expiry_rule_code: ng
+    first_contract: F15
+    valid_from: null
+  LF:
+    ticker: GO
+    name: ICE Low Sulphur Gasoil
+    description: ICE LSGO 10ppm ARA barges
+    exchange: ICE
+    exchange_code: G
+    asset_class: distillate
+    kind: outright
+    settlement: physical
+    pricing: futures
+    contract_size: 100
+    contract_uom: t
+    price_uom: USD/t
+    to_bbl: 0.1342              # 1/7.45 bbl/t — FLAG: check vs your crack convention
+    expiry_rule: 2 bdays before 14th of delivery month
+    roll_rule: ltd
+    expiry_rule_code: gasoil
+    first_contract: F15
+    valid_from: null
+  DS:
+    ticker: DUB
+    name: Dubai 1st Line (Platts)
+    description: ICE monthly-average swap future on Platts Dubai
+    exchange: ICE
+    exchange_code: DBI
+    asset_class: crude
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: V22
+    valid_from: 2022-09-01      # DS before V22 = SGX Eurodollar (root reuse)
+  DB:
+    ticker: MUR
+    name: Murban Crude
+    description: IFAD Murban futures
+    exchange: IFAD
+    exchange_code: ADM
+    asset_class: crude
+    kind: outright
+    settlement: physical
+    pricing: futures
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday 2 months before delivery
+    roll_rule: ltd
+    expiry_rule_code: murban
+    first_contract: M21
+    valid_from: 2021-03-01
+    qc_notes: back months stale after Jul-2026
+
+  # ---------- crude diffs vs WTI (CME swap futures, Argus) ----------
+  IH1:
+    ticker: HOU_CL
+    name: WTI Houston vs WTI TM (Argus)
+    description: MEH diff, monthly avg of Argus WTI Houston diff
+    exchange: NYMEX
+    exchange_code: HIL
+    asset_class: crude
+    kind: diff
+    leg_vs: CL                  # value = this − CL
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: cl_calendar
+    first_contract: F17
+    valid_from: null
+  IWU:
+    ticker: MID_CL
+    name: WTI Midland vs WTI TM (Argus)
+    exchange: NYMEX
+    exchange_code: FF
+    asset_class: crude
+    kind: diff
+    leg_vs: CL
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: cl_calendar
+    first_contract: F17
+    valid_from: null
+    qc_notes: IWUX26 truncated at year-end
+  JE5:
+    ticker: LLS_CL
+    name: LLS vs WTI TM (Argus)
+    exchange: NYMEX
+    exchange_code: E5
+    asset_class: crude
+    kind: diff
+    leg_vs: CL
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: cl_calendar
+    first_contract: F17
+    valid_from: null
+    qc_notes: JE5Q22 truncated
+  JYV:
+    ticker: MARS_CL
+    name: Mars vs WTI TM (Argus)
+    description: medium-sour USGC diff
+    exchange: NYMEX
+    exchange_code: YV
+    asset_class: crude
+    kind: diff
+    leg_vs: CL
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: cl_calendar
+    first_contract: F17
+    valid_from: null
+
+  # ---------- USGC / NYH products & NGLs (CME swap futures) ----------
+  JLY:
+    ticker: ULSD_USGC
+    name: Gulf Coast ULSD (Platts)
+    exchange: NYMEX
+    exchange_code: LY
+    asset_class: distillate
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 42000
+    contract_uom: gal
+    price_uom: USD/gal
+    to_bbl: 42
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F15
+    valid_from: null
+    qc_notes: F25–H25 gap Mar-23→Mar-24; mostly zero volume (marks)
+  JMF:
+    ticker: HSFO_USGC
+    name: Gulf Coast HSFO 3% (Platts)
+    exchange: NYMEX
+    exchange_code: MF
+    asset_class: resid
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F15
+    valid_from: null
+  JMM:
+    ticker: FO1_NYH
+    name: NYH Residual 1.0% (Platts)
+    exchange: NYMEX
+    exchange_code: MM
+    asset_class: resid
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 1000
+    contract_uom: bbl
+    price_uom: USD/bbl
+    to_bbl: 1
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F15
+    valid_from: null
+    qc_notes: batch 14 pending; mostly zero volume (marks)
+  JB0:
+    ticker: C3_MB
+    name: Mont Belvieu LDH Propane (OPIS)
+    exchange: NYMEX
+    exchange_code: B0
+    asset_class: ngl
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 42000
+    contract_uom: gal
+    price_uom: USD/gal
+    to_bbl: 42
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F15
+    valid_from: null
+  J7Q:
+    ticker: C5_MB
+    name: Mont Belvieu Natural Gasoline (OPIS)
+    exchange: NYMEX
+    exchange_code: 7Q
+    asset_class: ngl
+    kind: outright
+    settlement: financial
+    pricing: monthly_avg_swap
+    contract_size: 42000
+    contract_uom: gal
+    price_uom: USD/gal
+    to_bbl: 42
+    expiry_rule: last bday of contract month
+    roll_rule: month_start
+    first_contract: F15
+    valid_from: null

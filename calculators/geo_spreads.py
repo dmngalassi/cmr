@@ -3,7 +3,7 @@ from datetime import date
 import pandas as pd
 import yaml
 
-from utils.paths import get_config_root, get_tickers_root
+from utils.paths import get_config_root, get_px_root
 from utils.savers import save_formatted_parquet
 
 
@@ -18,14 +18,22 @@ STANDARD_COLUMNS = [
 ]
 
 
-def run_geo_spreads():
+def run_geo_spreads(source: str = "live", spreads: list[str] | None = None):
+    """Calculate configured locational spreads from the legs' fixed outrights.
+
+    Defaults reproduce the daily pipeline. source picks the price tree
+    (see utils.paths.PRICE_SOURCES); spreads restricts the yaml list.
+    """
     with (get_config_root() / "spreads.yaml").open(encoding="utf-8") as file:
         spreads_config = yaml.safe_load(file)
 
-    tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
 
-    for spread_name, spread_config in spreads_config["locational_spreads"].items():
+    geo_config = spreads_config["locational_spreads"]
+    if spreads is not None:
+        geo_config = {name: geo_config[name] for name in spreads}
+
+    for spread_name, spread_config in geo_config.items():
         print(f"\nCalculating locational spread {spread_name}...")
 
         legs = list(spread_config["legs"].items())
@@ -37,10 +45,10 @@ def run_geo_spreads():
         (first_ticker, first_weight), (second_ticker, second_weight) = legs
 
         first_path = (
-            tickers_root / first_ticker / "px" / "fixed" / "outright.parquet"
+            get_px_root(first_ticker, source) / "fixed" / "outright.parquet"
         )
         second_path = (
-            tickers_root / second_ticker / "px" / "fixed" / "outright.parquet"
+            get_px_root(second_ticker, source) / "fixed" / "outright.parquet"
         )
 
         first = pd.read_parquet(first_path)[["valuedate", "matkey", "value"]]
@@ -91,9 +99,7 @@ def run_geo_spreads():
         )
 
         output_path = (
-            tickers_root
-            / spread_name
-            / "px"
+            get_px_root(spread_name, source)
             / "fixed"
             / "outright.parquet"
         )

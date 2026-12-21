@@ -3,7 +3,7 @@ from datetime import date
 import pandas as pd
 import yaml
 
-from utils.paths import get_config_root, get_tickers_root
+from utils.paths import get_config_root, get_px_root
 from utils.savers import save_formatted_parquet
 
 
@@ -28,8 +28,28 @@ MAX_MSERIES = 12
 ROLL_BUSINESS_DAYS_BEFORE_LTD = 3
 
 
+def shift_calendar_for_near_leg(expiries: dict, near_start: int) -> dict:
+    """Calendar for a time-spread file whose rows are labelled by an M<near_start> near leg.
+
+    A row labelled X (near leg = M<near_start>) leaves the front of the spread
+    strip when the contract (near_start - 1) months before X rolls out of M1.
+    So X gets that contract's date. near_start = 1 (ts12, ts14): unchanged.
+    Example ts26 (near_start 2): row Dec-26 gets LTD(Nov-26) -> rolls with Nov-26.
+    Matkeys without a predecessor in the calendar keep their own date.
+    """
+    shift = int(near_start) - 1
+    if shift <= 0:
+        return expiries
+    shifted = {}
+    for matkey, expiry in expiries.items():
+        period = pd.Period(f"{matkey[2:]}-{matkey[:2]}", freq="M") - shift
+        previous = f"{period.month:02d}{period.year}"
+        shifted[matkey] = expiries.get(previous, expiry)
+    return shifted
+
+
 def run_roll_adjust(
-    px_dir: str = "px",
+    source: str = "live",
     tickers: list[str] | None = None,
     files: list[str] | None = None,
     expiries: dict | None = None,
@@ -37,7 +57,7 @@ def run_roll_adjust(
     """Roll-adjust primitive futures and configured synthetic spreads.
 
     Defaults reproduce the daily pipeline (calendars from expiry.yaml).
-    px_dir     : price tree to read/write (e.g. "px/eia_historical")
+    source     : price source to read/write (utils.paths.PRICE_SOURCES)
     tickers    : restrict roots and synthetic spreads to this list
     files      : restrict ROLL_FILES keys (e.g. ["outright", "ts12"])
     expiries   : {root: {matkey: last_trade_date}} used instead of
@@ -56,7 +76,6 @@ def run_roll_adjust(
     with (get_config_root() / "spreads.yaml").open(encoding="utf-8") as file:
         spreads_config = yaml.safe_load(file)
 
-    tickers_root = get_tickers_root()
     asof = date.today().strftime("%d-%m-%Y")
 
     # Normalize the primitive futures expiry calendars.
@@ -123,14 +142,21 @@ def run_roll_adjust(
             if ticker in tickers
         }
 
-    for ticker, expiries in ticker_expiries.items():
+    time_spread_config = spreads_config.get("time_spreads", {})
+
+    for ticker, ticker_calendar in ticker_expiries.items():
         print(f"\nRoll-adjusting {ticker}...")
 
-        fixed_root = tickers_root / ticker / px_dir / "fixed"
-        radj_root = tickers_root / ticker / px_dir / "radj"
+        fixed_root = get_px_root(ticker, source) / "fixed"
+        radj_root = get_px_root(ticker, source) / "radj"
 
         for data_type, filename in roll_files.items():
             input_path = fixed_root / filename
+
+            # Time-spread rows are labelled by their near leg: shift the
+            # calendar when the near leg is not M1 (ts26 near = M2).
+            near_start = time_spread_config.get(data_type, {}).get("near_start", 1)
+            expiries = shift_calendar_for_near_leg(ticker_calendar, near_start)
 
             if not input_path.exists():
                 raise FileNotFoundError(
