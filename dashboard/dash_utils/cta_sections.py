@@ -23,7 +23,7 @@ from utils.paths import get_config_root
 
 
 CTA_TICKERS = [("CL", "WTI"), ("RB", "RBOB"), ("HO", "ULSD")]
-SOURCES = ["eia_historical", "live"]
+SOURCES = ["live", "eia_historical"]   # live = default; eia_historical kept for comparison until retired
 UNITS = ["pos", "lots", "% OI"]
 INDEX_KINDS = {"rank": "rank_index", "p97": "p97_index"}   # MODELS.md §1.9; both read with ±80, first = default
 CROWDED = 80                       # |index| ≥ 80 = crowded (MODELS.md §1.3)
@@ -363,10 +363,12 @@ def render_cta_controls() -> tuple[str, str | None, str]:
                              "rank: percentile of |pos| over 1y (−100…+100). Crowded = ±80 for both.")
     with source_col:
         source = st.radio("Price tree", SOURCES, index=0, horizontal=True, key="cta_source",
-                          help="eia_historical ends 05-04-2024; live holds only recent days until the gap is filled.")
+                          help="live = Barchart 2014 to 18-12-2026 + finzdata after, M1-M18. "
+                               "eia_historical = legacy EIA M1-M4, ends 05-04-2024, kept for comparison until retired.")
     combos = sorted(set().union(*(list_cta_combos(source, t) for t, _ in CTA_TICKERS)))
     if not combos:
-        st.info(f"No CTA outputs under data/models/cta/{source}/. Run `python -m runners.run_models`.")
+        st.info(f"No CTA outputs under data/models/cta/{source}/ yet. "
+                f"Run `python -m runners.run_models` with source: {source} in config/models.yaml.")
         return source, None, kind
     default = _default_combo()
     with combo_col:

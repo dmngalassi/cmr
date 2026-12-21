@@ -56,7 +56,7 @@ def load_price_data(
     dataset: str,
     source: str = "live",
 ) -> pd.DataFrame:
-    """Load a fixed or roll-adjusted price dataset from the live or eia_historical tree."""
+    """Load a fixed or roll-adjusted price dataset from a price tree (default live; utils.paths.PRICE_SOURCES)."""
     file_path = _px_root(ticker, source) / layer / f"{dataset}.parquet"
 
     if not file_path.exists():
@@ -73,7 +73,7 @@ def load_indicator_data(
     component: str | None = None,
     source: str = "live",
 ) -> pd.DataFrame:
-    """Load a volatility, VaR, SMA, RSI, or MACD dataset (live or eia_historical tree).
+    """Load a volatility, VaR, SMA, RSI, or MACD dataset from a price tree (default live).
 
     Examples:
         load_indicator_data("CL", "vol", "outright", parameter="vol10")
@@ -242,8 +242,8 @@ def load_cta(source: str, ticker: str, combo: str, table: str) -> pd.DataFrame:
     """Load a CTA model table: 'index' (daily), 'ladder' (daily x k) or 'k' (weekly COT scale).
 
     Examples:
-        load_cta("eia_historical", "CL", "vol60_lag1_sigL", "index")
-        load_cta("eia_historical", "CL", "vol60_lag1_sigL", "k")
+        load_cta("live", "CL", "vol60_lag1_sigL", "index")
+        load_cta("live", "CL", "vol60_lag1_sigL", "k")
     """
     if table not in CTA_TABLES:
         raise ValueError(f"Unknown CTA table '{table}'. Choose from {list(CTA_TABLES)}.")
