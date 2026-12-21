@@ -18,11 +18,11 @@ from plotly.subplots import make_subplots
 
 from dash_utils.loaders import list_cta_combos, load_cta, load_indicator_data, load_price_data
 from dash_utils.transforms import RANGE_OPTIONS, get_range_start
-from models.cta_k import attach_k
+from models.cta_k import _r2_pred, attach_k
 from utils.paths import get_config_root
 
 
-CTA_TICKERS = [("CL", "WTI"), ("RB", "RBOB"), ("HO", "ULSD")]
+CTA_TICKERS = [("CL", "WTI"), ("B", "Brent"), ("RB", "RBOB"), ("HO", "ULSD")]
 SOURCES = ["live", "eia_historical"]   # live = default; eia_historical kept for comparison until retired
 UNITS = ["pos", "lots", "% OI"]
 INDEX_KINDS = {"rank": "rank_index", "p97": "p97_index"}   # MODELS.md §1.9; both read with ±80, first = default
@@ -30,8 +30,24 @@ CROWDED = 80                       # |index| ≥ 80 = crowded (MODELS.md §1.3)
 LONG_FILL = "rgba(44, 160, 44, 0.12)"
 SHORT_FILL = "rgba(214, 39, 40, 0.12)"
 GREEN, RED, GREY = "#2ca02c", "#d62728", "#7f7f7f"
-TICKER_COLORS = {"CL": "#1f77b4", "RB": "#ff7f0e", "HO": "#9467bd"}
+TICKER_COLORS = {"CL": "#1f77b4", "B": "#2ca02c", "RB": "#ff7f0e", "HO": "#9467bd"}
 LB_COLORS = ["#08519c", "#3182bd", "#6baed6", "#9ecae1"]
+
+# Model validity badge (MODELS.md §1.10). Computed from k.parquet only, no look-ahead:
+# lots = 104w predictive R² of dmm vs dpos × K_used (K_used = K_{T-1}), same horizon as K and as the
+# validation's rolling-K R²; signal = 2y fit R² + 104w sign hit. Last 52w shown as early warning only.
+VALIDITY_WEEKS = 104
+RECENT_WEEKS = 52
+LOTS_R2_OK, LOTS_R2_WEAK = 0.20, 0.10   # ≥ 0.20 usable · 0.10–0.20 indicative · < 0.10 not reliable
+SIGNAL_R2_MIN, SIGNAL_HIT_MIN = 0.20, 0.55
+VALIDATION_NOTES = {                     # static, from the 21-12-2026 revalidation (MODELS.md §1.10)
+    "CL": "Validation 21-12-2026: lots indicative; short-side MM response weak, "
+          "so downside forced selling is likely overstated.",
+    "HO": "Validation 21-12-2026: index only; short-side MM response ≈ 0, "
+          "so downside forced selling is likely overstated.",
+    "B": "Validation 21-12-2026: validated (index, ladder, lots).",
+    "RB": "Validation 21-12-2026: validated (index, ladder, lots).",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +111,49 @@ def _price_uom(ticker, source) -> str:
         return str(data["uom"].iloc[0]) if not data.empty else ""
     except FileNotFoundError:
         return ""
+
+
+def model_validity(k: pd.DataFrame | None, asof: pd.Timestamp | None = None) -> dict | None:
+    """Trailing validity of the CTA model vs COT, from k.parquet rows released by `asof`.
+
+    lots_r2 = 1 - SSE/SST of dmm vs dpos × K_used over the last VALIDITY_WEEKS weeks (as used for lots);
+    r2 = latest 2y fit R²; hit = share of weeks with sign(dpos) == sign(dmm), same weeks.
+    """
+    if k is None or k.empty:
+        return None
+    rows = k if asof is None else k[k["release_date"] <= asof]
+    rows = rows.dropna(subset=["dpos", "dmm", "K_used"]).tail(VALIDITY_WEEKS)
+    if len(rows) < VALIDITY_WEEKS // 2:
+        return None
+    dpos, dmm = rows["dpos"].to_numpy(), rows["dmm"].to_numpy()
+    moved = (dpos != 0) & (dmm != 0)
+    pred = dpos * rows["K_used"].to_numpy()
+    lots_r2 = _r2_pred(dmm, pred)
+    recent_r2 = _r2_pred(dmm[-RECENT_WEEKS:], pred[-RECENT_WEEKS:])
+    if lots_r2 >= LOTS_R2_OK:
+        lots = ("🟢", "lots usable")
+    elif lots_r2 >= LOTS_R2_WEAK:
+        lots = ("🟡", "lots indicative")
+    else:
+        lots = ("🔴", "lots not reliable, read the index only")
+    r2 = float(rows["r2"].iloc[-1])
+    hit = float(np.mean(np.sign(dpos[moved]) == np.sign(dmm[moved]))) if moved.any() else np.nan
+    signal_ok = r2 >= SIGNAL_R2_MIN and hit >= SIGNAL_HIT_MIN
+    return {"lots_r2": lots_r2, "recent_r2": recent_r2, "lots_icon": lots[0], "lots_text": lots[1],
+            "lots_ok": lots[0] == "🟢",
+            "r2": r2, "hit": hit, "signal_ok": signal_ok, "n": len(rows),
+            "cot_week": rows["valuedate"].iloc[-1]}
+
+
+def validity_caption(ticker: str, v: dict | None) -> str:
+    """One-line validity summary for a product tab."""
+    note = VALIDATION_NOTES.get(ticker, "")
+    if v is None:
+        return f"{ticker}: model validity n/a (k.parquet missing or < {VALIDITY_WEEKS // 2} COT weeks). {note}"
+    signal = "signal OK" if v["signal_ok"] else "⚠️ signal weak"
+    return (f"{v['lots_icon']} **{ticker}: {signal}** (R² 2y {v['r2']:.2f}, hit {v['hit']:.0%}), "
+            f"**{v['lots_text']}** ({v['n']}w pred R² {v['lots_r2']:.2f}, last {RECENT_WEEKS}w "
+            f"{v['recent_r2']:.2f}, to COT week {v['cot_week']:%d-%m-%Y}). {note}")
 
 
 def _with_k(frame: pd.DataFrame, k: pd.DataFrame | None) -> pd.DataFrame:
@@ -297,7 +356,7 @@ def _chart_components(ix, asof):
         fig.add_trace(go.Scatter(x=ix["valuedate"], y=ix[f"s_{lb}"], name=f"s_{lb}",
                                  line=dict(color=color, width=1.1)))
     fig.add_trace(go.Scatter(x=ix["valuedate"], y=ix["S"], name="S (blend)",
-                             line=dict(color="#111111", width=2)))
+                             line=dict(color="#F66161", width=2)))
     fig.add_hline(y=0, line_color=GREY, line_width=1)
     fig.add_vline(x=asof, line_dash="dot", line_color=GREY)
     fig.update_layout(title="Trend speeds: s_L = tanh(t_L / 2)", height=380, hovermode="x unified",
@@ -313,7 +372,7 @@ def _chart_vol(ix, uom, asof):
     fig.add_trace(go.Scatter(x=ix["valuedate"], y=ix["vol_floor"], name="floor (½ × 252d median)",
                              line=dict(color=RED, dash="dash", width=1)))
     fig.add_trace(go.Scatter(x=ix["valuedate"], y=ix["vol_used"], name="vol_used",
-                             line=dict(color="#111111", width=1.8)))
+                             line=dict(color="#9E8B8B", width=1.8)))
     fig.add_vline(x=asof, line_dash="dot", line_color=GREY)
     fig.update_layout(title="Sizing vol: rising vol = CTAs cut size without a view change",
                       height=380, hovermode="x unified", yaxis_title=f"{uom} / day",
@@ -347,6 +406,27 @@ def _chart_vs_cot(k, unit, title):
     fig.update_yaxes(range=[0, 1], row=2, col=1)
     fig.update_layout(title=title, height=740, hovermode="x unified", margin=dict(b=90),
                       legend=dict(orientation="h", yanchor="top", y=-0.06, x=0))
+    st.plotly_chart(fig, width="stretch")
+
+
+def _chart_share_oi(view, k, title, asof, color="#1f77b4"):
+    """Viz E: model CTA book as % of COT open interest (daily, K and OI known that day),
+    with COT managed money net % OI (weekly) as reference. Positive = net long."""
+    share = 100.0 * view["pos"] * view["K"] / view["oi"]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=view["valuedate"], y=share.clip(lower=0), fill="tozeroy", mode="none",
+                             fillcolor=LONG_FILL, showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=view["valuedate"], y=share.clip(upper=0), fill="tozeroy", mode="none",
+                             fillcolor=SHORT_FILL, showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=view["valuedate"], y=share, name="model CTA book (% OI)",
+                             line=dict(color=color, width=1.5)))
+    if k is not None and not k.empty:
+        fig.add_trace(go.Scatter(x=k["valuedate"], y=k["mm_net_pct_oi"], name="COT managed money net (% OI)",
+                                 line=dict(color=GREY, width=1.2, dash="dot")))
+    fig.add_hline(y=0, line_color=GREY, line_width=1)
+    fig.add_vline(x=asof, line_dash="dot", line_color=GREY, line_width=1)
+    fig.update_layout(title=title, height=360, hovermode="x unified", yaxis_title="% of open interest",
+                      legend=dict(orientation="h", y=1.12, x=0))
     st.plotly_chart(fig, width="stretch")
 
 
@@ -412,7 +492,8 @@ def render_cta_cross_section(source: str, combo: str, kind: str = "rank"):
     for level, color in ((CROWDED, GREEN), (-CROWDED, RED), (0, GREY)):
         fig.add_hline(y=level, line_dash="dash", line_color=color, line_width=1)
     shown = pd.concat([f["index"] for f in frames.values()])
-    fig.update_layout(title=f"CTA {kind} index: WTI vs RBOB vs ULSD", height=360, hovermode="x unified",
+    fig.update_layout(title=f"CTA {kind} index: " + " vs ".join(n for _, n in CTA_TICKERS),
+                      height=360, hovermode="x unified",
                       yaxis=dict(range=_index_range(shown)), legend=dict(orientation="h", y=1.12, x=0))
     st.plotly_chart(fig, width="stretch")
 
@@ -487,6 +568,12 @@ def render_cta_section(ticker: str, product_name: str, source: str, combo: str, 
     if not pd.isna(row["K"]):
         st.caption(f"K = {row['K']:,.0f} contracts per unit pos (COT week {row['cot_week']:%d-%m-%Y}), "
                    f"OI = {row['oi']:,.0f}.")
+    validity = model_validity(k, asof)
+    caption = validity_caption(ticker, validity)
+    if validity is not None and not validity["lots_ok"] and unit != "pos":
+        st.warning(caption + f" Treat the {unit} figures as indicative.")
+    else:
+        st.info(caption)
 
     # ---- trend chart --------------------------------------------------------
     view = ix if start is None else ix[ix["valuedate"] >= start]
@@ -555,3 +642,18 @@ def render_cta_section(ticker: str, product_name: str, source: str, combo: str, 
     kv = kv if start is None else kv[kv["valuedate"] >= start]
     _chart_vs_cot(kv, "% OI" if unit == "% OI" else "lots",
                   f"{product_name}: levels differ by the non-trend part of MM; weekly changes should co-move")
+
+    # ---- E --------------------------------------------------------------------
+    st.subheader("CTA share of open interest (E)")
+    last_share = 100.0 * row["pos"] * row["K"] / row["oi"] if not pd.isna(row["K"]) else np.nan
+    mm_row = k[k["release_date"] <= asof].dropna(subset=["mm_net_pct_oi"]).tail(1)
+    now = f"{asof:%d-%m-%Y}: model CTA book {last_share:+.1f}% of OI" if not pd.isna(last_share) else ""
+    if not mm_row.empty:
+        now += f", managed money net {mm_row['mm_net_pct_oi'].iloc[0]:+.1f}% (COT week {mm_row['valuedate'].iloc[0]:%d-%m-%Y})"
+    st.caption((now + ". " if now else "")
+               + "Model line = trend-following slice estimated from pos × K (K = 104w rolling, last week's). "
+               "Dotted = all managed money (CFTC/ICE COT). The gap is non-trend MM."
+               + ("" if validity is None or validity["lots_ok"] else " Lots/% OI indicative only (see badge)."))
+    _chart_share_oi(view.dropna(subset=["K", "oi"]), kv,
+                    f"{product_name}: CTA book vs managed money, % of COT open interest", asof,
+                    color=TICKER_COLORS.get(ticker, "#1f77b4"))

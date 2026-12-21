@@ -5,7 +5,9 @@ Sources (config/cot.yaml), no key needed:
     cftc  public Socrata API (cftc.url)
     ice   yearly CSVs published by ICE Futures Europe (ice.url_hist / ice.url_current), same
           disaggregated layout as the CFTC report (Prod_Merc, Swap, M_Money, Other_Rept, NonRept).
-Positions are as of Tuesday close; the report is released on Friday.
+Positions are as of Tuesday close; the report is released on Friday. From 14-12-2026 the CFTC
+report is semi-weekly (as of Monday -> released Wednesday, as of Wednesday -> released Friday):
+both reports are kept; models pick one per week (models/cta_k.py load_cot_wide).
 
 Outputs:
     data/cot/cftc/raw.parquet         CFTC API rows as received (all columns, strings) + fetched_at.
@@ -390,8 +392,28 @@ def ice_positions(raw: pd.DataFrame, icfg: dict) -> pd.DataFrame:
     return data[["_date", "ticker", "exchange"] + POSITION_NAMES]
 
 
-def build_clean(positions: list[pd.DataFrame], contracts: dict) -> pd.DataFrame:
-    """Position frames (any source) -> clean long table. contracts: ticker -> exchange -> code."""
+def release_dates(dates: pd.Series, tickers: pd.Series, cfg: dict, ice_tickers: set) -> pd.Series:
+    """Release day of each report (holiday delays not modelled).
+
+    CFTC: as-of Tuesday + 3 (Friday) until cftc.semiweekly_from; from then on the report is
+    semi-weekly (CFTC release 9336-26: as-of Monday -> Wednesday, as-of Wednesday -> Friday) = +2.
+    ICE Europe (ice_tickers): + 3 days, ASSUMPTION (Friday release), not yet checked on ICE's site.
+    """
+    semi = cfg.get("semiweekly_from")
+    lag = pd.Series(int(cfg.get("release_lag_days", 3)), index=dates.index)
+    if semi:
+        lag = lag.where(dates < pd.to_datetime(semi, format=DATE_FORMAT),
+                        int(cfg.get("release_lag_days_semiweekly", 2)))
+    lag = lag.where(~tickers.isin(ice_tickers), 3)
+    return dates + pd.to_timedelta(lag, unit="D")
+
+
+def build_clean(positions: list[pd.DataFrame], contracts: dict, cfg: dict | None = None,
+                ice_tickers: set | None = None) -> pd.DataFrame:
+    """Position frames (any source) -> clean long table. contracts: ticker -> exchange -> code.
+
+    cfg: the cftc: block (release-lag rules); ice_tickers: tickers from the ICE report.
+    """
     data = pd.concat(positions, ignore_index=True)
     data = _complete_and_total(data, contracts)
     for side in ["pm", "sd", "mm", "or", "nr"]:
@@ -403,9 +425,9 @@ def build_clean(positions: list[pd.DataFrame], contracts: dict) -> pd.DataFrame:
         var_name="name", value_name="value",
     )
     long_df["valuedate"] = long_df["_date"].dt.strftime(DATE_FORMAT)
-    # Standard release: Friday after the Tuesday as-of date (holiday delays not modelled).
-    # ASSUMPTION for ICE Brent: same Friday release as CFTC, not yet checked against ICE's site.
-    long_df["release_date"] = (long_df["_date"] + pd.Timedelta(days=3)).dt.strftime(DATE_FORMAT)
+    long_df["release_date"] = release_dates(
+        long_df["_date"], long_df["ticker"], cfg or {}, ice_tickers or set()
+    ).dt.strftime(DATE_FORMAT)
     long_df["asof"] = pd.Timestamp.today().strftime(DATE_FORMAT)
     long_df["uom"] = "contracts"
     long_df.loc[long_df["name"] == "mm_net_pct_oi", "uom"] = "%"
@@ -505,7 +527,8 @@ def run_fetch_cftc_cot(source: str | None = None, tickers: list[str] | None = No
         positions.append(ice)
         contracts.update(ice_codes(icfg["contracts"]))
 
-    clean = build_clean(positions, contracts)
+    ice_tickers = set(icfg["contracts"]) if (icfg and ice is not None and not ice.empty) else set()
+    clean = build_clean(positions, contracts, cfg, ice_tickers)
     clean_path = cot_dir() / "disagg_fut.parquet"
     save_formatted_parquet(clean, clean_path, CLEAN_COLUMNS)
 

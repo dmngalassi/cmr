@@ -11,13 +11,14 @@ from time import perf_counter
 
 from fetchers.cot.fetch_cftc_cot import run_fetch_cftc_cot
 from models.cta import run_cta
-from models.cta_k import run_cta_k
+from models.cta_k import run_cta_k, run_cta_validation
 
 
 MODEL_RUNNERS = {
-    "cot": run_fetch_cftc_cot,   # data: CFTC COT (validation target for cta), tickers from config/cot.yaml
+    "cot": run_fetch_cftc_cot,   # data: COT (CFTC + ICE Brent), validation target for cta, config/cot.yaml
     "cta": run_cta,
     "cta_k": run_cta_k,  # rolling COT scale K (needs cot + cta outputs)
+    "cta_validation": run_cta_validation,  # COT validation of the combo grid (needs cot only); NOT in the default run
 }
 
 # Run by default, in this order.

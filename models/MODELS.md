@@ -1,6 +1,6 @@
 # CMR market-state models
 
-Status: **DRAFT v1.0 (17-12-2026)**: §1.9 two indices (rank_index + p97_index), chosen by backtest on IS only. v0.9: §1.7 rolling COT scale K (lots, % OI) + dashboard Money Flow → CTA. v0.8: §1.0 summary of the chosen model and why; sections reordered. v0.7: COT validation done, default combo = `vol60_lag1_sigL` (§1.5). v0.6: 12 combos computed, one folder each (`config/models.yaml` cta.combos); CFTC COT fetcher added. v0.5: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
+Status: **v1.1 (21-12-2026)**: §1.10 live revalidation with Brent (ICE COT): combo kept; B, RB validated; CL lots indicative; HO index only; CFTC semi-weekly COT handled; CL/HO breakdown is on the short leg; K stays 104w rolling. v1.0 (17-12-2026): §1.9 two indices (rank_index + p97_index), chosen by backtest on IS only. v0.9: §1.7 rolling COT scale K (lots, % OI) + dashboard Money Flow → CTA. v0.8: §1.0 summary of the chosen model and why; sections reordered. v0.7: COT validation done, default combo = `vol60_lag1_sigL` (§1.5). v0.6: 12 combos computed, one folder each (`config/models.yaml` cta.combos); CFTC COT fetcher added. v0.5: COT grid = 12 combos (vol 20/60/90 × lag 0/1 × σ60/σ_L). v0.4: vol lag {0,1} added to the COT grid (ladder monotonicity). v0.3: ladder reads as flow (dpos, dpos_pct replace d_index); vol incl. today kept. v0.2: step 5 switched to the pooled signed percentile (index now directional). v0.1: §1 CTA positioning model v0 (code + first run on eia_historical).
 
 A **model** estimates a market state (who holds what, fair value, balance...). It is calibrated (e.g. vs COT), not traded. **Strategies** that trade on a model live in `strategies/STRATEGIES.md` and follow the IS/OOS freeze rules there.
 
@@ -151,4 +151,51 @@ runners/run_models.py  (python -m runners.run_models)
 
 - CL 05-04-2024: rank 95 vs p97 79 (ladder −3σ / +3σ: rank 92 / 96, p97 57 / 94). Days since crowded: 0 on rank, 129 on p97 → the two disagree most in long one-sided trends.
 - **Choice rule (pre-registered):** strategies are backtested on both indices; the index is chosen on **IS only**, OOS revealed once for the winner (STRATEGIES.md §1.8). Dashboard: page toggle rank / p97 (default rank, owner 17-12-2026).
+
+### 1.10 Live revalidation (21-12-2026, `models/cta_k.py` run_cta_validation, params `cta.validation`)
+- **Why:** price tree moved to `live` (Barchart 2014 → + finzdata), 2.7 new years (Apr-24 → Dec-26, Hormuz regime), Brent added with its own COT (ICE Futures Europe, 2011 →, merged into `data/cot/cftc/disagg_fut.parquet`).
+- **Design (pre-registered before the run):** each ticker vs its OWN COT TOTAL (CL: CFTC NYMEX + ICE WTI · B: ICE Europe · HO, RB: CFTC NYMEX), weekly Δ, same 12-combo grid. **IS 02-01-2017 → 31-12-2024, OOS 01-01-2025 → 16-12-2026** (103 weeks). Select on mean IS R² over the 4 tickers; pass = every ticker OOS R² ≥ ½ IS; switch only if a passing challenger beats the incumbent by > 0.03.
+- **Rule outcome:** no combo passes (all fail CL and/or HO; vol20 fails HO only). Ranking IS: vol90 ≈ vol60 (0.339–0.331) > vol20 (0.29). **Incumbent `vol60_lag1_sigL` kept**, no post-hoc change.
+- **Data check:** CL IS R² 0.396 on live vs 0.40 on EIA (v1.0) → live tree consistent with EIA.
+
+| vol60_lag1_sigL | IS r2 | OOS r2 (refit) | OOS r2_strict (IS a, K) | OOS rolling-K R² (104w, K_{T−1}) | OOS sign hit |
+|---|---|---|---|---|---|
+| CL | 0.396 | 0.194 (fail, threshold 0.198) | 0.068 | 0.074 | 61% |
+| HO | 0.281 | 0.114 (fail) | 0.112 | 0.079 | 60% |
+| RB | 0.337 | 0.248 | 0.242 | 0.235 | 68% |
+| B | 0.311 | 0.336 | 0.308 | 0.324 | 69% |
+
+- **Status (21-12-2026):** **B, RB validated** (index, ladder, lots). **CL: index + ladder direction OK, lots indicative only** (rolling-K R² 0.07, 2y R² 0.18 < 0.2). **HO: index only.** Lots rule made formal: lots are used only if rolling-K R² OOS ≥ 0.2.
+- **CL diagnosis:** the signal still co-moves (refit 0.19) but MM's response per unit pos fell ~60% (K 236k 2024Q2 → 91k 2026Q4, from 2025Q3), while B's K held (187–243k). Strict OOS 0.07 = the IS scale no longer applies. Data checked: ICE WTI reports throughout (OI 0.57 → 0.86M), CL TOTAL OI +30% (2.16 → 2.9M) with K falling.
+- **HO diagnosis:** y is ΔMM only, so this is **discretionary managed money, not hedgers**: trend share of MM flow fell in 2025Q3–2026Q2 (1y R² 0.01–0.11), recovering (0.39 in 2026Q4).
+- **Tests run on the incumbent, none adopted:**
+  - *K in % of OI* (test A): K_oi drifts more (cv higher on all 4) and rolling R² lower → **rejected**, K stays in lots.
+  - *Faster K:* OOS rolling R², box104 / EW13 / EW26 / box52 (K_52): CL 0.074 / 0.225 / 0.180 / 0.202 · HO 0.079 / 0.085 / 0.079 / 0.031 · RB 0.235 / 0.219 / 0.229 / 0.235 · B 0.324 / 0.322 / 0.322 / 0.309. Mean gain EW13 +0.035 but RB falls; EW26 +0.025 → **not adopted** (rule: > +0.03 and B, RB not worse). Faster K helps **CL only** (K lag in a shrinking K), at ~2× the K noise.
+  - *Drivers* (static, OOS dr2 > 0.05 and |t| > 2 to support): CL + ΔMM_B: IS +0.036 (t 3.8), OOS +0.001 (t 0.3) → **spread-book story rejected** for 2025–26. HO + Δ(HO×42 − CL): OOS +0.029 (t 2.5) → below the bar, **partial driver** (crack/fundamental MM flow).
+- **CFTC semi-weekly COT (from the report as of Mon 14-12-2026, release 9336-26):** as of Monday → released Wednesday, as of Wednesday → released Friday (+2 days). Raw and clean keep both; `cot.yaml cftc.semiweekly_from` sets release_date = as-of + 2. Models use **one report per week** (`cta.k.semiweekly_from`, `semiweekly_keep_dow: 2` = Wednesday, released Friday → same K timing as before). ICE Brent stays weekly (Tuesday, +3 assumed).
+- **Two-leg K (owner idea, same day; read-only test, incumbent, not in code):** pos⁺ = max(pos, 0), pos⁻ = max(−pos, 0); ΔMM_long ~ Δpos⁺ (K_L), ΔMM_short ~ Δpos⁻ (K_S); implied net = K_L·Δpos⁺ − K_S·Δpos⁻ (rolling 104w, K_{T−1}).
+  - OOS rolling R² of the implied net vs single K: CL 0.193 vs 0.073 · B 0.301 vs 0.324 · HO 0.065 vs 0.080 · RB 0.202 vs 0.236 → mean +0.012, 3 tickers worse → **not adopted**. Legs alone fit worse than net (R² 0.00–0.32 vs 0.11–0.40): gross positions carry more discretionary noise, netting removes it → **ΔMM net stays the target**.
+  - **Finding: the CL / HO breakdown is on the SHORT side.** Static K, IS → OOS: CL K_L 97k → 73k, **K_S 140k → 44k**; HO K_L 500 → 814, **K_S 746 → ≈0 (R² 0.00)**; B K_L 102k → 129k, K_S 91k → 92k; RB K_L 1,000 → 995, K_S 790 → 530. In 2025–26 MM stopped adding trend shorts in WTI and diesel (plausibly Hormuz tail risk: no one wants to be mechanically short crude / diesel into a supply shock); longs still respond.
+  - **Desk implication:** for CL and HO, downside forced selling on the ladder (lots) is likely **overstated**; long-side crowding still valid. Two-leg K only helps CL (lets the dead short leg drop out).
+- **Commercials vs trend (Δ(pm_net + sd_net) ~ Δpos, static):** slope negative on all 4, IS R² 0.22–0.27, t −10 to −13; OOS still negative (B, HO, RB R² 0.21–0.25, t ≈ −4; CL weaker, R² 0.04, t −2.1). Producers / swap dealers take the other side of trend flows. Partly accounting (net positions sum to zero across categories); the information is that commercials, not other reportables, absorb it. Hedgers are not in y, so they don't explain the low MM R² directly.
+- **Data checks:** live vs EIA CL IS R² 0.396 vs 0.40. ICE Brent: 52 weeks / year 2011–2025 (53 = holiday-shifted Monday as-of 24-12-2012, 31-12-2018, or 53 Tuesdays in 2024), OI 06-01-2026 = 3,221,926 matches ICE. CL TOTAL: ICE WTI reports continuously (OI 0.57 → 0.86M). CFTC semi-weekly from 14-12-2026, Wednesday report used (above).
+- **Rolling K path (104w K, end of quarter; last col = 1y fit R², Q1-25 → Q4-26):**
+
+| | Q2-24 | Q1-25 | Q3-25 | Q1-26 | Q4-26 | 1y R² |
+|---|---|---|---|---|---|---|
+| CL | 236k | 216k | 186k | 144k | 91k | 0.40 → 0.10 |
+| B | 239k | 234k | 225k | 213k | 187k | 0.42 → 0.30 |
+| HO | 1,166 | 1,211 | 783 | 932 | 716 | 0.26 → 0.07 (Q3-25) → 0.39 |
+| RB | 1,567 | 1,409 | 1,283 | 1,090 | 964 | 0.30 → 0.26 |
+
+  - CL = slow decay: NYMEX MM net 254k (Q1-25) → 25k (Q1-26) → 54k (Q4-26) with WTI OI higher; the 104w K lags a falling sensitivity (hence the CL gain from faster K). HO = an episode (discretionary MM in distillates), now recovering.
+- **Static vs rolling:** static R² = signal quality (index, ladder direction); rolling-K R² = signal + scaling as used for lots. Lots count only if rolling-K R² OOS ≥ 0.2.
+- **Desk takeaways (2025–26):** 1) read the crude CTA story from Brent first, CL lots secondary; 2) ladder downside forced selling overstated for CL / HO (short leg barely responds), long-side crowding real; 3) ICE WTI MM short covered (−66k Q3-25 → −4.5k Q4-26) while Brent MM fell 128k → 89k (08 → 15-12-2026): watch on the Brent–WTI spread.
+- **Caveats:** OOS ≈ 102 weeks → R² sampling error ≈ ±0.07; every alternative K was evaluated after seeing 2025–26, so none adopted (pre-registered for 2027 instead); MM ≠ CTAs (MM also holds discretionary / fundamental funds).
+- **Kept:** K = 2-year (104w) simple rolling OLS ΔMM_net = a + K·Δpos, K ≥ 0, K_{T−1} (released Friday), one per ticker vs its own COT. Every alternative tested on 21-12-2026 failed its pre-registered rule.
+- **Pre-registered for the next review (end-2027, judged on 2027 data only):**
+  1. CL lots with a **52-week box K**: adopt for CL if its 2027 rolling-K R² ≥ 0.2 and > box104.
+  2. CL / HO **two-leg K** (K_L, K_S): adopt for a ticker if its 2027 rolling R² of the implied net is ≥ 0.2 and > single K by > 0.03.
+  3. **r2_strict** (IS fit applied to OOS) becomes the official OOS metric of the pass rule.
+- Open: why CL's MM response shrank (trend AUM moving to Brent? test with B vs CL K ratio); does the short-leg recovery lead a CL/HO fit recovery; HO crack term as a second regressor for HO lots; dashboard flags ("lots indicative" when rolling R² < 0.2, K_L / K_S note next to the CL/HO ladder).
 

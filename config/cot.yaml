@@ -6,6 +6,12 @@ cftc:
   start_date: "2010-01-01"
   refetch_weeks: 8          # incremental runs re-request the last N weeks to log CFTC revisions
   page_size: 50000
+  # Release lag (as-of -> release, days). Weekly Tuesday report released Friday (+3) until the
+  # CFTC went semi-weekly (release 9336-26, verified on cftc.gov 21-12-2026): from the report as of
+  # Mon 14-12-2026, data as of Monday publish Wednesday and as of Wednesday publish Friday (+2).
+  release_lag_days: 3
+  semiweekly_from: "14-12-2026"
+  release_lag_days_semiweekly: 2
   # ticker -> exchange -> CFTC contract market code (verified on the 01-03-2022 petroleum report).
   # The clean table adds exchange TOTAL = sum over exchanges (all are 1,000 bbl / 42,000 gal contracts).
   contracts:

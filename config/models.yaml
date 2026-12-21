@@ -23,6 +23,27 @@ cta:
     min_weeks: 52                 # expanding window until 104 weeks, NaN before 52
     diag_window_weeks: 52         # K_52 diagnostic only (drift vs noise), never used for lots
     nw_lags: 4                    # Newey-West lags for t_nw
+    semiweekly_from: "14-12-2026" # CFTC semi-weekly from here (release 9336-26): one report per week is used
+    semiweekly_keep_dow: 2        # 2 = Wednesday report (released Friday, same K timing as the old Tuesday one)
+
+  validation:                     # COT validation, models/cta_k.py run_cta_validation (owner, 21-12-2026)
+    # Pre-registered BEFORE seeing live results: each ticker vs its own COT TOTAL, static R² selects.
+    is_start: "02-01-2017"
+    is_end: "31-12-2024"
+    oos_start: "01-01-2025"
+    oos_end: null                 # null = latest COT week
+    oos_min_ratio: 0.5            # pass: OOS R² >= 0.5 x IS R² on EVERY ticker
+    tie_margin: 0.03              # switch only if the best passing challenger beats the incumbent by > this (mean IS R²)
+    incumbent: vol60_lag1_sigL
+    # Diagnostics on the incumbent only (never used by the rule), owner 21-12-2026:
+    ew_halflives: [13, 26]        # K-method test: exponentially weighted rolling K, half-life in weeks
+    drivers:                      # extra regressor: dmm = a + b*dpos + c*dz
+      CL: {kind: cot, ticker: B, name: dMM_B}                    # spread-book test: Brent MM net
+      HO: {kind: crack, leg: CL, factor: 42, name: dCrack_HO}    # crack test: HO*42 - CL ($/bbl), radj M1
+    grid:                         # 3 x 2 x 2 = 12 combos, named vol<w>_lag<l>_sig<s>
+      vol_window: [20, 60, 90]
+      vol_lag: [0, 1]
+      sigma: ["60", "L"]
 
   # Combos (one folder each under data/models/cta/<source>/<ticker>/).
   #   vol_window: step-4 vol window | vol_lag: 0 = incl. today's move, 1 = up to yesterday
