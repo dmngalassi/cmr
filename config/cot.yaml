@@ -16,3 +16,15 @@ cftc:
       NYMEX: "022651"       # NY HARBOR ULSD - NEW YORK MERCANTILE EXCHANGE
     RB:
       NYMEX: "111659"       # GASOLINE RBOB - NEW YORK MERCANTILE EXCHANGE
+
+# ICE Futures Europe COT (Brent is not in the CFTC report). Same disaggregated layout, one CSV per
+# year from 2011 (checked 21-12-2026). Current year under url_current, past years under url_hist.
+# Rows kept: market name below, Futures Only. Merged into data/cot/cftc/disagg_fut.parquet.
+# Release assumed Friday like CFTC (as-of Tuesday): not yet verified on ICE's site.
+ice:
+  url_hist: https://www.ice.com/publicdocs/futures/COTHist{year}.csv
+  url_current: https://www.ice.com/publicdocs/cot_report/automated/COTHist{year}.csv
+  start_year: 2011
+  contracts:
+    B:
+      ICE: {code: "ICEU_B", market: "ICE Brent Crude Futures - ICE Futures Europe"}   # 1,000 bbl

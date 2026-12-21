@@ -1,16 +1,23 @@
-"""CFTC Commitments of Traders (Disaggregated, Futures Only) for CL (NYMEX + ICE), HO, RB.
+"""Commitments of Traders (Disaggregated, Futures Only): CFTC for CL (NYMEX + ICE WTI), HO, RB,
+plus ICE Futures Europe's own COT for Brent (B).
 
-Source: public Socrata API (config/cot.yaml -> cftc.url), no key needed.
+Sources (config/cot.yaml), no key needed:
+    cftc  public Socrata API (cftc.url)
+    ice   yearly CSVs published by ICE Futures Europe (ice.url_hist / ice.url_current), same
+          disaggregated layout as the CFTC report (Prod_Merc, Swap, M_Money, Other_Rept, NonRept).
 Positions are as of Tuesday close; the report is released on Friday.
 
 Outputs:
-    data/cot/cftc/raw.parquet         API rows as received (all columns, strings) + fetched_at.
-                                      APPEND-ONLY: rows already stored are never rewritten.
-                                      Re-sent weeks with different numbers are logged, not applied.
-    data/cot/cftc/disagg_fut.parquet  clean long table, rebuilt from raw on every run:
+    data/cot/cftc/raw.parquet         CFTC API rows as received (all columns, strings) + fetched_at.
+    data/cot/ice/raw.parquet          ICE CSV rows of the configured markets as received (all
+                                      columns, strings) + fetched_at + source_url.
+        Both raws are APPEND-ONLY: rows already stored are never rewritten.
+        Re-sent weeks with different numbers are logged, not applied.
+    data/cot/cftc/disagg_fut.parquet  clean long table, rebuilt from BOTH raws on every run:
         valuedate · release_date · asof · ticker · exchange · cftc_code · name · value · uom
     exchange = NYMEX | ICE | TOTAL. Every week has a row for each configured exchange (0 if that
-    exchange did not report) and TOTAL = sum over exchanges (HO/RB: TOTAL = NYMEX). Use TOTAL.
+    exchange did not report) and TOTAL = sum over exchanges (HO/RB: TOTAL = NYMEX; B: TOTAL = ICE).
+    Use TOTAL. (File name kept for models/cta_k.py; it now also holds the ICE Brent rows.)
 
 Names per (week, ticker), 20 in total:
     oi, mm_net_pct_oi
@@ -18,13 +25,18 @@ Names per (week, ticker), 20 in total:
     {sd, mm, or}_{long, short, spread, net}
     net = long - short (spread excluded: same trader long and short in different months).
 
+ICE fetch: years < the latest stored year are fetched once; the latest stored year and the
+current year are re-fetched on every run. If ICE fails, a warning is printed and the clean table
+is still written (CFTC + whatever ICE rows raw already holds).
+
 Run from the repo root:
     python -m runners.run_models            (cot is in MODELS_TO_RUN)
 or  python -m fetchers.cot.fetch_cftc_cot
 """
 
+import io
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 import pandas as pd
 import requests
@@ -39,8 +51,15 @@ DATE_FIELD = "report_date_as_yyyy_mm_dd"
 CODE_FIELD = "cftc_contract_market_code"
 NAME_FIELD = "market_and_exchange_names"
 
+# ICE CSV columns, compared lower-case (the file uses e.g. "As_of_Date_Form_MM/DD/YYYY").
+ICE_DATE_FIELD = "as_of_date_form_mm/dd/yyyy"
+ICE_NAME_FIELD = "market_and_exchange_names"
+ICE_KIND_FIELD = "futonly_or_combined"
+ICE_FUT_ONLY = "futonly"
+
 # Our short name -> API field, AFTER normalisation (see _normalise): the API spells a few
 # fields with a double underscore and/or a trailing "_all" (e.g. "swap__positions_short_all").
+# The ICE CSV uses the same names in mixed case (e.g. "M_Money_Positions_Long_All").
 FIELD_MAP = {
     "oi": "open_interest",
     "pm_long": "prod_merc_positions_long",
@@ -75,16 +94,29 @@ POSITION_NAMES = list(FIELD_MAP)          # raw counts, summable across exchange
 
 # --------------------------------------------------------------------------- config / paths
 
-def load_cot_config() -> dict:
+def _load_cot_yaml() -> dict:
     with (get_config_root() / "cot.yaml").open(encoding="utf-8") as file:
-        return yaml.safe_load(file)["cftc"]
+        return yaml.safe_load(file)
+
+
+def load_cot_config() -> dict:
+    return _load_cot_yaml()["cftc"]
+
+
+def load_ice_config() -> dict | None:
+    """The ice: block of config/cot.yaml, or None if absent."""
+    return _load_cot_yaml().get("ice")
 
 
 def cot_dir():
     return get_data_root() / "cot" / "cftc"
 
 
-# --------------------------------------------------------------------------- fetch
+def ice_dir():
+    return get_data_root() / "cot" / "ice"
+
+
+# --------------------------------------------------------------------------- fetch (CFTC)
 
 def fetch_cftc(cfg: dict, codes: list[str], since: str) -> pd.DataFrame:
     """All API columns for the given codes from `since` (YYYY-MM-DD), paged, as strings."""
@@ -116,8 +148,8 @@ def _key(df: pd.DataFrame) -> pd.Series:
     return df[DATE_FIELD].str[:10] + "|" + df[CODE_FIELD].str.strip()
 
 
-def append_raw(new: pd.DataFrame, path, fields: dict[str, str]) -> pd.DataFrame:
-    """Append unseen (report date, code) rows. Existing rows are never rewritten.
+def append_raw(new: pd.DataFrame, path, fields: dict[str, str], key=_key) -> pd.DataFrame:
+    """Append unseen rows (by `key`). Existing rows are never rewritten.
 
     Returns the full raw table. Prints how many re-sent rows differ on the mapped fields.
     """
@@ -127,15 +159,17 @@ def append_raw(new: pd.DataFrame, path, fields: dict[str, str]) -> pd.DataFrame:
         return new
 
     existing = pd.read_parquet(path).astype("string")
-    old_keys = set(_key(existing))
-    is_new = ~_key(new).isin(old_keys)
+    old_keys = set(key(existing))
+    is_new = ~key(new).isin(old_keys)
 
     # Revision log: overlapping weeks whose mapped numbers changed.
     overlap = new[~is_new]
     if not overlap.empty:
         api_cols = list(fields.values())
-        old = existing.set_index(_key(existing))[api_cols]
-        sent = overlap.set_index(_key(overlap))[api_cols]
+        old = existing.set_index(key(existing))[api_cols]
+        old = old[~old.index.duplicated(keep="first")]
+        sent = overlap.set_index(key(overlap))[api_cols]
+        sent = sent[~sent.index.duplicated(keep="first")]
         changed = (old.loc[sent.index] != sent).any(axis=1)
         if changed.any():
             print(f"  raw: {int(changed.sum())} re-sent rows differ from stored (NOT applied): "
@@ -151,15 +185,122 @@ def append_raw(new: pd.DataFrame, path, fields: dict[str, str]) -> pd.DataFrame:
     return combined
 
 
+# --------------------------------------------------------------------------- fetch (ICE)
+
+def _col(df: pd.DataFrame, lower_name: str) -> str:
+    """Actual column whose stripped lower-case name is `lower_name` (ICE headers are mixed case)."""
+    for column in df.columns:
+        if column.strip().lower() == lower_name:
+            return column
+    raise KeyError(f"ICE column '{lower_name}' not found. First columns: {list(df.columns)[:10]}")
+
+
+def _ice_dates(df: pd.DataFrame) -> pd.Series:
+    """As-of date of each ICE row as YYYY-MM-DD string (file format MM/DD/YYYY)."""
+    raw = df[_col(df, ICE_DATE_FIELD)].str.strip()
+    return pd.to_datetime(raw, format="%m/%d/%Y").dt.strftime("%Y-%m-%d")
+
+
+def _ice_key(df: pd.DataFrame) -> pd.Series:
+    return _ice_dates(df) + "|" + df[_col(df, ICE_NAME_FIELD)].str.strip()
+
+
+def ice_markets(contracts: dict) -> dict[str, tuple[str, str, str]]:
+    """ICE market name -> (ticker, exchange, code)."""
+    return {
+        spec["market"].strip(): (ticker, exchange, str(spec["code"]))
+        for ticker, exchanges in contracts.items()
+        for exchange, spec in exchanges.items()
+    }
+
+
+def ice_codes(contracts: dict) -> dict[str, dict[str, str]]:
+    """ticker -> exchange -> code, the shape _complete_and_total expects."""
+    return {
+        ticker: {exchange: str(spec["code"]) for exchange, spec in exchanges.items()}
+        for ticker, exchanges in contracts.items()
+    }
+
+
+def _get_csv(url: str) -> pd.DataFrame | None:
+    """One ICE CSV as strings, or None on HTTP 404."""
+    response = requests.get(url, timeout=120)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    data = pd.read_csv(io.StringIO(response.content.decode("utf-8-sig", errors="replace")), dtype=str)
+    data.columns = [column.strip() for column in data.columns]
+    return data
+
+
+def fetch_ice_year(icfg: dict, year: int, markets: list[str]) -> pd.DataFrame:
+    """Rows of the configured markets in one ICE year file (empty if no file for that year).
+
+    The current year sits under url_current, past years under url_hist; each is tried first and
+    the other used as fallback (around New Year the file may not have moved yet).
+    """
+    urls = [icfg["url_hist"], icfg["url_current"]]
+    if year == date.today().year:
+        urls.reverse()
+    for pattern in urls:
+        url = pattern.format(year=year)
+        data = _get_csv(url)
+        if data is None:
+            continue
+        names = data[_col(data, ICE_NAME_FIELD)].str.strip()
+        data = data[names.isin(markets)].astype("string")
+        print(f"  ICE {year}: {len(data):,} rows ({url})")
+        if not data.empty:
+            data["fetched_at"] = datetime.now().strftime("%d-%m-%Y %H:%M:%S")
+            data["source_url"] = url
+        return data
+    print(f"  ICE {year}: no file found")
+    return pd.DataFrame()
+
+
+def ice_years_to_fetch(icfg: dict, raw_path) -> list[int]:
+    """Years never stored + the latest stored year + the current year (re-fetched every run)."""
+    this_year = date.today().year
+    years = list(range(int(icfg["start_year"]), this_year + 1))
+    if not raw_path.exists():
+        return years
+    stored = pd.read_parquet(raw_path).astype("string")
+    stored_years = {int(d[:4]) for d in _ice_dates(stored)}
+    latest = max(stored_years) if stored_years else int(icfg["start_year"])
+    return [y for y in years if y not in stored_years or y >= latest]
+
+
+def run_ice(icfg: dict, tickers: list[str] | None) -> pd.DataFrame | None:
+    """Fetch ICE years, append to data/cot/ice/raw.parquet. Returns the full ICE raw (or None)."""
+    contracts = icfg["contracts"]
+    if tickers is not None:
+        contracts = {t: c for t, c in contracts.items() if t in tickers}
+    raw_path = ice_dir() / "raw.parquet"
+    if not contracts:
+        return pd.read_parquet(raw_path).astype("string") if raw_path.exists() else None
+
+    markets = list(ice_markets(contracts))
+    years = ice_years_to_fetch(icfg, raw_path)
+    print(f"ICE COT: fetching {list(contracts)} for {years[0]}..{years[-1]} ({len(years)} files)")
+    parts = [fetch_ice_year(icfg, year, markets) for year in years]
+    parts = [p for p in parts if not p.empty]
+    if not parts:
+        print("  ICE: no rows fetched")
+        return pd.read_parquet(raw_path).astype("string") if raw_path.exists() else None
+    new = pd.concat(parts, ignore_index=True)
+    fields = resolve_fields(list(new.columns))
+    return append_raw(new, raw_path, fields, key=_ice_key)
+
+
 # --------------------------------------------------------------------------- clean
 
 def _normalise(column: str) -> str:
-    column = re.sub(r"_+", "_", column)
+    column = re.sub(r"_+", "_", column.strip().lower())
     return column[:-4] if column.endswith("_all") else column
 
 
 def resolve_fields(columns) -> dict[str, str]:
-    """Our short name -> actual API column. Fails loudly listing candidates if one is missing."""
+    """Our short name -> actual API/CSV column. Fails loudly listing candidates if one is missing."""
     by_norm = {}
     for column in columns:
         by_norm.setdefault(_normalise(column), column)
@@ -170,7 +311,7 @@ def resolve_fields(columns) -> dict[str, str]:
         else:
             missing.append(short)
     if missing:
-        hints = sorted(c for c in columns if "position" in c or "interest" in c)[:40]
+        hints = sorted(c for c in columns if "position" in c.lower() or "interest" in c.lower())[:40]
         raise KeyError(f"API fields not found for {missing}. Columns with 'position': {hints}")
     return fields
 
@@ -182,6 +323,10 @@ def code_map(contracts: dict) -> dict[str, tuple[str, str]]:
         for ticker, exchanges in contracts.items()
         for exchange, code in exchanges.items()
     }
+
+
+def _to_float(series: pd.Series) -> pd.Series:
+    return pd.to_numeric(series.str.replace(",", "").str.strip(), errors="raise").astype(float)
 
 
 def _complete_and_total(data: pd.DataFrame, contracts: dict) -> pd.DataFrame:
@@ -210,7 +355,8 @@ def _complete_and_total(data: pd.DataFrame, contracts: dict) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True)
 
 
-def build_clean(raw: pd.DataFrame, cfg: dict, fields: dict[str, str]) -> pd.DataFrame:
+def cftc_positions(raw: pd.DataFrame, cfg: dict, fields: dict[str, str]) -> pd.DataFrame:
+    """CFTC raw -> one row per (week, ticker, exchange) with float position counts."""
     codes = code_map(cfg["contracts"])
     data = raw[[DATE_FIELD, CODE_FIELD] + list(fields.values())].copy()
     data = data.rename(columns={api: short for short, api in fields.items()})
@@ -220,10 +366,34 @@ def build_clean(raw: pd.DataFrame, cfg: dict, fields: dict[str, str]) -> pd.Data
     data["exchange"] = data["cftc_code"].map(lambda code: codes[code][1])
     data["_date"] = pd.to_datetime(data[DATE_FIELD].str[:10], format="%Y-%m-%d")
     data = data.drop_duplicates(subset=["_date", "cftc_code"], keep="first")   # first stored wins
-
     for short in fields:
         data[short] = pd.to_numeric(data[short], errors="raise").astype(float)
-    data = _complete_and_total(data[["_date", "ticker", "exchange"] + POSITION_NAMES], cfg["contracts"])
+    return data[["_date", "ticker", "exchange"] + POSITION_NAMES]
+
+
+def ice_positions(raw: pd.DataFrame, icfg: dict) -> pd.DataFrame:
+    """ICE raw -> one row per (week, ticker, exchange), Futures Only rows of the configured markets."""
+    markets = ice_markets(icfg["contracts"])
+    fields = resolve_fields(list(raw.columns))
+    name_col, kind_col = _col(raw, ICE_NAME_FIELD), _col(raw, ICE_KIND_FIELD)
+    data = raw[[name_col, kind_col] + list(fields.values())].copy()
+    data = data.rename(columns={api: short for short, api in fields.items()})
+    data["_date"] = pd.to_datetime(_ice_dates(raw), format="%Y-%m-%d")
+    data["_market"] = data[name_col].str.strip()
+    data = data[data["_market"].isin(markets)
+                & (data[kind_col].str.strip().str.lower() == ICE_FUT_ONLY)]
+    data["ticker"] = data["_market"].map(lambda m: markets[m][0])
+    data["exchange"] = data["_market"].map(lambda m: markets[m][1])
+    data = data.drop_duplicates(subset=["_date", "_market"], keep="first")      # first stored wins
+    for short in fields:
+        data[short] = _to_float(data[short])
+    return data[["_date", "ticker", "exchange"] + POSITION_NAMES]
+
+
+def build_clean(positions: list[pd.DataFrame], contracts: dict) -> pd.DataFrame:
+    """Position frames (any source) -> clean long table. contracts: ticker -> exchange -> code."""
+    data = pd.concat(positions, ignore_index=True)
+    data = _complete_and_total(data, contracts)
     for side in ["pm", "sd", "mm", "or", "nr"]:
         data[f"{side}_net"] = data[f"{side}_long"] - data[f"{side}_short"]
     data["mm_net_pct_oi"] = (100.0 * data["mm_net"] / data["oi"].where(data["oi"] != 0)).fillna(0.0)
@@ -234,6 +404,7 @@ def build_clean(raw: pd.DataFrame, cfg: dict, fields: dict[str, str]) -> pd.Data
     )
     long_df["valuedate"] = long_df["_date"].dt.strftime(DATE_FORMAT)
     # Standard release: Friday after the Tuesday as-of date (holiday delays not modelled).
+    # ASSUMPTION for ICE Brent: same Friday release as CFTC, not yet checked against ICE's site.
     long_df["release_date"] = (long_df["_date"] + pd.Timedelta(days=3)).dt.strftime(DATE_FORMAT)
     long_df["asof"] = pd.Timestamp.today().strftime(DATE_FORMAT)
     long_df["uom"] = "contracts"
@@ -259,21 +430,18 @@ def check_oi_identity(clean: pd.DataFrame) -> pd.DataFrame:
 
 # --------------------------------------------------------------------------- runner
 
-def run_fetch_cftc_cot(source: str | None = None, tickers: list[str] | None = None) -> pd.DataFrame:
-    """Fetch new COT weeks, append to raw, rebuild the clean table. Returns the clean table.
-
-    source is unused (COT has one source). tickers limits the FETCH only; the clean table is
-    always rebuilt for every ticker in config/cot.yaml from what raw holds.
-    """
-    cfg = load_cot_config()
+def _run_cftc(cfg: dict, tickers: list[str] | None) -> pd.DataFrame:
+    """Fetch new CFTC weeks, append to raw. Returns the cleaned position rows (all stored weeks)."""
     contracts = cfg["contracts"]
     if tickers is not None:
         contracts = {t: c for t, c in contracts.items() if t in tickers}
-        if not contracts:
-            raise KeyError(f"None of {tickers} in config/cot.yaml contracts {list(cfg['contracts'])}")
-    codes = list(code_map(contracts))
     raw_path = cot_dir() / "raw.parquet"
 
+    if not contracts:   # nothing to fetch for these tickers: rebuild from what raw holds
+        raw = pd.read_parquet(raw_path).astype("string")
+        return cftc_positions(raw, cfg, resolve_fields(list(raw.columns)))
+
+    codes = list(code_map(contracts))
     since = cfg["start_date"]
     if raw_path.exists():
         stored = pd.read_parquet(raw_path, columns=[DATE_FIELD, CODE_FIELD]).astype("string")
@@ -296,8 +464,48 @@ def run_fetch_cftc_cot(source: str | None = None, tickers: list[str] | None = No
     if names is not None:
         for _, row in names.iterrows():
             print(f"  {str(row[CODE_FIELD]).strip()}: {row[NAME_FIELD]}")
+    return cftc_positions(raw, cfg, fields)
 
-    clean = build_clean(raw, cfg, fields)
+
+def _run_ice_safe(icfg: dict | None, tickers: list[str] | None) -> pd.DataFrame | None:
+    """ICE fetch + positions. Any failure -> warning, and the stored ICE raw is used if present."""
+    if icfg is None:
+        return None
+    raw = None
+    try:
+        raw = run_ice(icfg, tickers)
+    except Exception as exc:   # ICE must never break the CFTC output / daily job
+        print(f"WARNING: ICE COT fetch failed ({type(exc).__name__}: {exc}); using stored ICE raw if any")
+        raw_path = ice_dir() / "raw.parquet"
+        raw = pd.read_parquet(raw_path).astype("string") if raw_path.exists() else None
+    if raw is None or raw.empty:
+        return None
+    try:
+        return ice_positions(raw, icfg)
+    except Exception as exc:
+        print(f"WARNING: ICE COT clean failed ({type(exc).__name__}: {exc}); ICE rows skipped")
+        return None
+
+
+def run_fetch_cftc_cot(source: str | None = None, tickers: list[str] | None = None) -> pd.DataFrame:
+    """Fetch new COT weeks (CFTC, then ICE), append to raws, rebuild the clean table.
+
+    source is unused (COT has one source). tickers limits the FETCH only; the clean table is
+    always rebuilt for every ticker in config/cot.yaml from what the raws hold.
+    """
+    cfg, icfg = load_cot_config(), load_ice_config()
+    known = set(cfg["contracts"]) | (set(icfg["contracts"]) if icfg else set())
+    if tickers is not None and not known.intersection(tickers):
+        raise KeyError(f"None of {tickers} in config/cot.yaml contracts {sorted(known)}")
+
+    positions = [_run_cftc(cfg, tickers)]
+    contracts = dict(cfg["contracts"])
+    ice = _run_ice_safe(icfg, tickers)
+    if ice is not None and not ice.empty:
+        positions.append(ice)
+        contracts.update(ice_codes(icfg["contracts"]))
+
+    clean = build_clean(positions, contracts)
     clean_path = cot_dir() / "disagg_fut.parquet"
     save_formatted_parquet(clean, clean_path, CLEAN_COLUMNS)
 

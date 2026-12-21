@@ -37,7 +37,7 @@ jobs:
   cot_fetch:
     run: [fetchers.cot.fetch_cftc_cot:run_fetch_cftc_cot]
     days: [fri, sat, mon]                       # release Fri 21:30 Rome; sat/mon retry if delayed
-    outputs: ["data/cot/cftc/raw.parquet"]
+    outputs: ["data/cot/cftc/raw.parquet", "data/cot/ice/raw.parquet"]
 
   cta_models:
     run: [models.cta:run_cta, models.cta_k:run_cta_k]
