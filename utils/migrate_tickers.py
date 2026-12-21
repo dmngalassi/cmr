@@ -28,19 +28,29 @@ import pyarrow.parquet as pq
 from utils.paths import get_data_root, get_project_root
 
 
-# source -> (old ticker root, old px sub-path, new ticker root, new px sub-path, excluded sub-dirs)
+# source -> (old ticker root, old px sub-path, new ticker root, new px sub-path, excluded sub-dirs,
+#            allowed tickers or None for all)
+LIVE_TICKERS = ("B", "CL", "RB", "HO", "B_CL", "RB_CL", "HO_CL")
 MIGRATIONS = {
-    "eia_historical": (("tickers",), ("px", "eia_historical"), ("eia", "tickers"), ("px",), ()),
-    "live": (("tickers",), ("px",), ("finzdata", "tickers"), ("px",), ("eia_historical",)),
+    "eia_historical": (("tickers",), ("px", "eia_historical"), ("eia", "tickers"), ("px",), (), None),
+    "live": (("tickers",), ("px",), ("finzdata", "tickers"), ("px",), ("eia_historical",), None),
+    # IMP-012 step 1 (prices tree): Barchart history and finzdata live under data/prices/
+    "prices_historical": (("barchart", "tickers"), ("px",), ("prices", "historical"), ("px",), (), None),
+    "prices_live": (("finzdata", "tickers"), ("px",), ("prices", "live"), ("px",), (), LIVE_TICKERS),
 }
 
 
-def _plan(source: str) -> pd.DataFrame:
+def _plan(source: str, tickers: list[str] | None = None) -> pd.DataFrame:
     """One row per file to copy: ticker, src, dst."""
-    old_root, old_px, new_root, new_px, excluded = MIGRATIONS[source]
+    old_root, old_px, new_root, new_px, excluded, allowed = MIGRATIONS[source]
     data_root = get_data_root()
     rows = []
-    for ticker_dir in sorted(p for p in data_root.joinpath(*old_root).iterdir() if p.is_dir()):
+    found = sorted(p.name for p in data_root.joinpath(*old_root).iterdir() if p.is_dir())
+    keep = [t for t in found if (allowed is None or t in allowed) and (tickers is None or t in tickers)]
+    skipped = [t for t in found if t not in keep]
+    if skipped:
+        print(f"{source}: not copied (outside ticker list): {skipped}")
+    for ticker_dir in (data_root.joinpath(*old_root, t) for t in keep):
         src_px = ticker_dir.joinpath(*old_px)
         if not src_px.is_dir():
             continue
@@ -61,12 +71,16 @@ def _fingerprint(path: Path) -> tuple:
     return (path.stat().st_size,)
 
 
-def run_migrate_tickers(source: str = "eia_historical", dry_run: bool = True) -> pd.DataFrame:
-    """Copy one source's ticker tree to its new root and verify every file."""
+def run_migrate_tickers(source: str = "eia_historical", dry_run: bool = True,
+                        tickers: list[str] | None = None) -> pd.DataFrame:
+    """Copy one source's ticker tree to its new root and verify every file.
+
+    tickers: optional filter (intersected with the migration's own ticker list).
+    """
     if source not in MIGRATIONS:
         raise ValueError(f"Unknown source '{source}'. Choose from {list(MIGRATIONS)}.")
 
-    plan = _plan(source)
+    plan = _plan(source, tickers)
     if plan.empty:
         raise FileNotFoundError(f"No files found for source '{source}'.")
 
