@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 from utils.paths import get_config_root, get_project_root, get_tickers_root
 from utils.savers import save_formatted_parquet
+from standardizers.stitch_live import run_stitch_live
 
 
 def run_stdize_finzdata():
@@ -79,7 +80,7 @@ def run_stdize_finzdata():
 
             price = base.copy()
             price["value"] = (
-                pd.to_numeric(day["close"]).astype(float).round(3).to_numpy()
+                pd.to_numeric(day["close"]).astype(float).round(4).to_numpy()
             )
             price["uom"] = root_config["price_uom"]
             price_parts.append(price[expected_columns])
@@ -136,6 +137,11 @@ def run_stdize_finzdata():
             f"{root}: saved {len(price_df):,} rows per measure "
             f"to {fixed_path}"
         )
+
+    # Prices step 2: overlay Barchart history (Barchart wins on overlap, M1-M18,
+    # preliminary OI/volume dropped). Rewrites live fixed outright/oi/volume.
+    print("\nStitching Barchart history into live...")
+    run_stitch_live(tickers=tuple(futures_config["roots"]), dry_run=False)
 
 
 if __name__ == "__main__":

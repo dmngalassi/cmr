@@ -30,9 +30,12 @@ def run_fetch_finzdata():
             / "fixed"
             / "raw.parquet"
         )
-        summary = append_new_raw_parquet(df, output_path)
+        # Replace stored 'preliminary' rows with 'final' ones once the provider publishes them.
+        summary = append_new_raw_parquet(df, output_path, upgrade_preliminary=True)
+        if summary.get("upgraded_rows"):
+            print(f"{ticker}: upgraded {summary['upgraded_rows']:,} preliminary rows to final")
 
-        if summary["added_rows"] == 0:
+        if summary["added_rows"] == 0 and not summary.get("upgraded_rows"):
             print(f"{ticker}: No new data found. Existing rows left unchanged.")
         else:
             contract_counts = ", ".join(

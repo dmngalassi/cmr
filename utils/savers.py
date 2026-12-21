@@ -73,8 +73,15 @@ from pathlib import Path
 import pandas as pd
 
 
-def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
-    """Append only unseen root/contract/date observations to a raw Parquet file."""
+def append_new_raw_parquet(
+    df: pd.DataFrame, output_path: Path, upgrade_preliminary: bool = False
+) -> dict:
+    """Append only unseen root/contract/date observations to a raw Parquet file.
+
+    upgrade_preliminary=True (finzdata): a stored row with status 'preliminary' is replaced
+    by a downloaded row with the same key and status 'final'. Nothing else is ever replaced
+    (final is never downgraded) and no row is ever dropped.
+    """
     output_path = Path(output_path)
     date_key = "__comparison_date__"
     keys = ["root", "contract", date_key]
@@ -99,6 +106,7 @@ def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
 
     # Remove duplicate keys within this download.
     new_data = new_data.drop_duplicates(subset=keys, keep="last")
+    upgraded = 0
 
     if output_path.exists():
         existing = pd.read_parquet(output_path)
@@ -120,17 +128,39 @@ def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
 
         new_rows = new_data.loc[is_new].drop(columns=date_key)
 
-        # If there are no new observations, leave the saved file untouched.
-        if new_rows.empty:
+        if upgrade_preliminary and "status" in existing.columns and "status" in new_data.columns:
+            finals = new_data.loc[~is_new & (new_data["status"].str.lower() == "final")]
+            finals = finals.set_index(keys)
+            ex_idx = existing.set_index(keys).index
+            is_prelim = existing["status"].str.lower().eq("preliminary").to_numpy()
+            hit = is_prelim & ex_idx.isin(finals.index)
+            upgraded = int(hit.sum())
+            if upgraded:
+                repl = finals.loc[ex_idx[hit]].reset_index()
+                repl = repl.reindex(columns=existing.columns)
+                existing = pd.concat(
+                    [existing.loc[~hit], repl], ignore_index=True, sort=False
+                ).sort_values([date_key, "contract"]).reset_index(drop=True)
+
+        # If there are no new or upgraded observations, leave the saved file untouched.
+        if new_rows.empty and upgraded == 0:
             return {
                 "path": output_path,
                 "added_rows": 0,
+                "upgraded_rows": 0,
                 "added_by_contract": {},
                 "total_rows": len(existing),
             }
 
+        n_before = len(existing)
         existing = existing.drop(columns=date_key)
         combined = pd.concat([existing, new_rows], ignore_index=True, sort=False)
+        # Safety checks before touching the irreplaceable file.
+        check = pd.to_datetime(combined["date"]).dt.normalize()
+        if combined.assign(_d=check).duplicated(["root", "contract", "_d"]).any():
+            raise ValueError("Duplicate root/contract/date keys after merge. Nothing saved.")
+        if len(combined) < n_before:
+            raise ValueError("Row count would shrink. Nothing saved.")
     else:
         new_rows = new_data.drop(columns=date_key)
         combined = new_rows.reset_index(drop=True)
@@ -145,6 +175,7 @@ def append_new_raw_parquet(df: pd.DataFrame, output_path: Path) -> dict:
     return {
         "path": output_path,
         "added_rows": len(new_rows),
+        "upgraded_rows": upgraded,
         "added_by_contract": added_by_contract,
         "total_rows": len(combined),
     }

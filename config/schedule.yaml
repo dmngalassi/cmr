@@ -16,11 +16,6 @@ jobs:
     days: [mon, tue, wed, thu, fri, sat]        # sat catches a late Friday settle
     outputs: ["data/prices/live/*/px/fixed/raw.parquet"]   # follows PRICE_SOURCES["live"]
 
-  prices_backup:
-    run: [utils.backup_raw_prices:run_backup_raw_prices]
-    days: [mon, tue, wed, thu, fri, sat]
-    only_if_changed: [prices_fetch]
-
   prices_backup_drive:                          # finzdata raw -> Drive CMR_backup/finzdata/<T>/ (+ Monday dated copy)
     run: [utils.backup_drive:run_backup_raw]    # needs Oauth_drive_token.json (sign in once by hand)
     days: [mon, tue, wed, thu, fri, sat]

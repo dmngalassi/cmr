@@ -66,6 +66,15 @@ def run_roll_adjust(
     if expiries is None:
         with (get_config_root() / "expiry.yaml").open(encoding="utf-8") as file:
             expiry_config = yaml.safe_load(file)
+        # Stitched live history (prices step 2) goes back to 2014: fill maturities missing
+        # from the official calendar with config/expiry_barchart.yaml. Official dates win;
+        # only roots already in expiry.yaml are extended.
+        barchart_path = get_config_root() / "expiry_barchart.yaml"
+        if barchart_path.exists():
+            with barchart_path.open(encoding="utf-8") as file:
+                barchart_config = yaml.safe_load(file) or {}
+            for root, official in expiry_config.items():
+                expiry_config[root] = {**barchart_config.get(root, {}), **official}
     else:
         expiry_config = expiries
 
