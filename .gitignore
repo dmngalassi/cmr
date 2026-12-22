@@ -18,3 +18,6 @@ CLAUDE.md
 
 # run_daily logs
 logs/
+
+#quality check
+qc/

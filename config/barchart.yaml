@@ -1,7 +1,8 @@
 # config/barchart.yaml — Barchart contract-strip metadata (IMP-012)
+# 22-12-2026: exchange codes / first_contract / expiry text checked vs cmegroup.com + ice.com
 # One block per Barchart root. Read by: move script (step 2) + standardizer (step 3).
 # CSV folder: env var BARCHART_SRC_DIR (.env), e.g. ...\Desktop\barchart_data
-
+ 
 defaults:
   source: barchart
   frequency: daily
@@ -19,8 +20,9 @@ defaults:
   #   ltd         : real last trade date (official expiry.yaml > observed in raw > rule)
   #   cl_calendar : CL's last trade date for the same matkey (WTI trade-month diffs)
   #   month_start : roll out on the 1st business day of the contract month (avg swaps)
-  # Per-root expiry_rule_code picks the rule in utils/expiry_rules.RULE_FUNCS.
-
+  # Per-root expiry_rule_code picks the rule in utils/expiry_rules.RULE_FUNCS (every root has one:
+  # the real LTD, used for QC and back-fill; roll_rule still decides the roll anchor).
+ 
 roots:
   # ---------- outright futures ----------
   CL:
@@ -56,7 +58,7 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of 2nd month before delivery
+    expiry_rule: last bday of 2nd month before delivery; Feb contract 1 bday earlier (NYE); pre-H16 old rule
     roll_rule: ltd
     expiry_rule_code: brent
     first_contract: F15
@@ -151,8 +153,9 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (Singapore holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_asia
     first_contract: V22
     valid_from: 2022-09-01      # DS before V22 = SGX Eurodollar (root reuse)
   DB:
@@ -169,20 +172,20 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday 2 months before delivery
+    expiry_rule: last bday 2 months before delivery; Feb contract 1 bday earlier (NYE)
     roll_rule: ltd
     expiry_rule_code: murban
     first_contract: M21
     valid_from: 2021-03-01
     qc_notes: back months stale after Jul-2026
-
+ 
   # ---------- crude diffs vs WTI (CME swap futures, Argus) ----------
   IH1:
     ticker: HOU_CL
     name: WTI Houston vs WTI TM (Argus)
     description: MEH diff, monthly avg of Argus WTI Houston diff
     exchange: NYMEX
-    exchange_code: HIL
+    exchange_code: HTT             # CME globex code (verified 22-12-2026)
     asset_class: crude
     kind: diff
     leg_vs: CL                  # value = this − CL
@@ -192,15 +195,16 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: 25th of month prior (bday before if not a bday) = CME trade-month LTD
     roll_rule: cl_calendar
+    expiry_rule_code: trade_month_25
     first_contract: F17
     valid_from: null
   IWU:
     ticker: MID_CL
     name: WTI Midland vs WTI TM (Argus)
     exchange: NYMEX
-    exchange_code: FF
+    exchange_code: WTT             # CME globex code (verified 22-12-2026)
     asset_class: crude
     kind: diff
     leg_vs: CL
@@ -210,8 +214,9 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: 25th of month prior (bday before if not a bday) = CME trade-month LTD
     roll_rule: cl_calendar
+    expiry_rule_code: trade_month_25
     first_contract: F17
     valid_from: null
     qc_notes: IWUX26 truncated at year-end; fix in IWU/15.csv (not loaded yet)
@@ -229,8 +234,9 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: 25th of month prior (bday before if not a bday) = CME trade-month LTD
     roll_rule: cl_calendar
+    expiry_rule_code: trade_month_25
     first_contract: F17
     valid_from: null
     qc_notes: JE5Q22 truncated; fix in JE5/15.csv (not loaded yet)
@@ -249,11 +255,12 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: 25th of month prior (bday before if not a bday) = CME trade-month LTD
     roll_rule: cl_calendar
+    expiry_rule_code: trade_month_25
     first_contract: F17
     valid_from: null
-
+ 
   # ---------- USGC / NYH products & NGLs (CME swap futures) ----------
   JLY:
     ticker: ULSD_USGC
@@ -270,7 +277,8 @@ roots:
     to_bbl: 42
     expiry_rule: last bday of contract month
     roll_rule: month_start
-    first_contract: F15
+    expiry_rule_code: swap_month_end
+    first_contract: F17         # was F15: Barchart has no F15-Z16 contracts
     valid_from: null
     qc_notes: F25–H25 gap Mar-23→Mar-24; mostly zero volume (marks)
   JMF:
@@ -288,7 +296,8 @@ roots:
     to_bbl: 1
     expiry_rule: last bday of contract month
     roll_rule: month_start
-    first_contract: F15
+    expiry_rule_code: swap_month_end
+    first_contract: F17         # was F15: Barchart has no F15-Z16 contracts
     valid_from: null
   JMM:
     ticker: FO1_NYH
@@ -305,7 +314,8 @@ roots:
     to_bbl: 1
     expiry_rule: last bday of contract month
     roll_rule: month_start
-    first_contract: F15
+    expiry_rule_code: swap_month_end
+    first_contract: F17         # was F15: Barchart has no F15-Z16 contracts
     valid_from: null
     qc_notes: batch 14 downloaded (JMM/14.csv, not loaded yet); mostly zero volume (marks)
   JB0:
@@ -323,7 +333,8 @@ roots:
     to_bbl: 42
     expiry_rule: last bday of contract month
     roll_rule: month_start
-    first_contract: F15
+    expiry_rule_code: swap_month_end
+    first_contract: F17         # was F15: Barchart has no F15-Z16 contracts
     valid_from: null
   J7Q:
     ticker: C5_MB
@@ -340,14 +351,15 @@ roots:
     to_bbl: 42
     expiry_rule: last bday of contract month
     roll_rule: month_start
-    first_contract: F15
+    expiry_rule_code: swap_month_end
+    first_contract: F17         # was F15: Barchart has no F15-Z16 contracts
     valid_from: null
-
+ 
   # ---------- added 21-12-2026: new Barchart batches (not loaded yet) ----------
   # All CME/NYMEX monthly-average swap futures, 14 batches each. exchange_code = CME code
   # (Barchart root minus 'J') — FLAG: IID/IIE codes not verified. $/t to_bbl factors
   # are proposals: naphtha 8.9, Eurobob 8.33, fuel oil 6.35 bbl/t.
-
+ 
   # ---------- crude: Dubai / Brent-Dubai / WTS ----------
   JDC:
     ticker: DUB_CAL
@@ -363,8 +375,9 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (Singapore holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_asia
     first_contract: F17
     valid_from: null
     qc_notes: mostly zero volume (marks); keep separate from DUB, cross-check on overlap
@@ -382,14 +395,15 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (UK holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_eu
     first_contract: F17
     valid_from: null
-    qc_notes: cross-check only; patchy contracts (no F24), last print 09-12-2026
+    qc_notes: cross-check only; patchy contracts (no F24), last print 09-12-2026; ticker EFS is really Brent-Dubai (BRT_DUB), kept to match data folder
   JFH:
     ticker: WTS_CL
-    name: WTI vs WTS (Argus) Trade Month
+    name: WTS (Argus) vs WTI Trade Month
     description: West Texas Sour diff vs WTI trade month
     exchange: NYMEX
     exchange_code: FH
@@ -402,12 +416,13 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: 25th of month prior (bday before if not a bday) = CME trade-month LTD
     roll_rule: cl_calendar      # M1 = first unexpired trade month
+    expiry_rule_code: trade_month_25
     first_contract: F17
     valid_from: null
     qc_notes: flat identical marks 25-09-2026 kept on purpose (no QC filter)
-
+ 
   # ---------- USGC NGLs (OPIS) ----------
   JD0:
     ticker: C4_MB
@@ -424,6 +439,7 @@ roots:
     to_bbl: 42
     expiry_rule: last bday of contract month
     roll_rule: month_start
+    expiry_rule_code: swap_month_end
     first_contract: F17
     valid_from: null
   J8I:
@@ -441,9 +457,10 @@ roots:
     to_bbl: 42
     expiry_rule: last bday of contract month
     roll_rule: month_start
+    expiry_rule_code: swap_month_end
     first_contract: F17
     valid_from: null
-
+ 
   # ---------- Europe (Platts, USD/t) ----------
   JUN:
     ticker: NAP_NWE
@@ -458,8 +475,9 @@ roots:
     contract_uom: t
     price_uom: USD/t
     to_bbl: 0.1124              # 1/8.9 bbl/t — FLAG: confirm
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (UK holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_eu
     first_contract: F17
     valid_from: null
   J7H:
@@ -475,8 +493,9 @@ roots:
     contract_uom: t
     price_uom: USD/t
     to_bbl: 0.1200              # 1/8.33 bbl/t — FLAG: confirm
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (UK holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_eu
     first_contract: F17
     valid_from: null
     qc_notes: x/100 ticks Dec-2016 dropped from outright by qc.spike_ratio
@@ -485,8 +504,8 @@ roots:
     ticker: FO05_RDAM
     name: 0.5% Fuel Oil Barges FOB Rotterdam (Platts)
     description: marine VLSFO; history from 2020 (IMO 2020)
-    exchange: ICE
-    exchange_code: MF3         # FLAG: verify CME code
+    exchange: NYMEX               # was ICE: Barchart symbol maps to the CME contract
+    exchange_code: R5F             # verified on cmegroup.com 22-12-2026
     asset_class: resid
     kind: outright
     settlement: financial
@@ -495,11 +514,12 @@ roots:
     contract_uom: t
     price_uom: USD/t
     to_bbl: 0.1575              # 1/6.35 bbl/t — FLAG: confirm
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (UK holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_eu
     first_contract: F21
     valid_from: null
-
+ 
   # ---------- Asia (Platts) ----------
   JSG:
     ticker: GO_SG
@@ -514,8 +534,9 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (Singapore holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_asia
     first_contract: F17
     valid_from: null
     qc_notes: last print 17-12-2026 (one day behind other roots)
@@ -532,8 +553,9 @@ roots:
     contract_uom: bbl
     price_uom: USD/bbl
     to_bbl: 1
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (Singapore holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_asia
     first_contract: F17
     valid_from: null
   JSE:
@@ -549,16 +571,17 @@ roots:
     contract_uom: t
     price_uom: USD/t
     to_bbl: 0.1575              # 1/6.35 bbl/t — FLAG: confirm
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (Singapore holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_asia
     first_contract: F17
     valid_from: null
   IIE:
     ticker: FO05_SG
     name: Singapore 0.5% Marine Fuel (Platts)
     description: marine VLSFO; history from 2020 (IMO 2020)
-    exchange: ICE
-    exchange_code: MF4         # FLAG: verify CME code
+    exchange: NYMEX               # was ICE: Barchart symbol maps to the CME contract
+    exchange_code: S5F             # verified on cmegroup.com 22-12-2026
     asset_class: resid
     kind: outright
     settlement: financial
@@ -567,8 +590,9 @@ roots:
     contract_uom: t
     price_uom: USD/t
     to_bbl: 0.1575              # 1/6.35 bbl/t — FLAG: confirm
-    expiry_rule: last bday of contract month
+    expiry_rule: last bday of contract month (Singapore holidays)
     roll_rule: month_start
+    expiry_rule_code: swap_month_end_asia
     first_contract: F21
     valid_from: null
   JJA:
@@ -586,6 +610,8 @@ roots:
     to_bbl: 0.1124              # 1/8.9 bbl/t — FLAG: confirm
     expiry_rule: last bday of contract month
     roll_rule: month_start
+    expiry_rule_code: swap_month_end
     first_contract: F17
     valid_from: null
   # JUB (Dated Brent) skipped: unusable (32 contracts from F26).
+ 
