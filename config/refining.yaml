@@ -8,6 +8,23 @@ eia_spot:
   RNGWHHD:                  {route: natural-gas/pri/fut, uom: USD/MMBtu}
 
 # ---------------------------------------------------------------------------
+# Crude prices (calculators/refining/crude_prices.py, REFINERY_HYP.md 1.1), USD/bbl.
+# Each crude = base M1 + either
+#   diff : ticker of a diff vs base, matched on matkey (not mseries)
+#   add  : fixed adjustments, summed
+# Not used by price_deck yet.
+# ---------------------------------------------------------------------------
+crude_prices:
+  source: historical            # data/prices/historical (Barchart, frozen at 18-12-2026)
+  base: CL
+  crudes:
+    MEH:  {diff: HOU_CL,  assumed: false}    # WTI Houston
+    MARS: {diff: MARS_CL, assumed: false}
+    CLK:                                     # Cold Lake: no market price, see IMP-021
+      add: {hardisty_discount: -20, pipeline_to_usgc: 8.8}
+      assumed: true
+
+# ---------------------------------------------------------------------------
 # Price deck: every priced stream, built from the EIA spot series.
 # Three ways to price a stream:
 #   base + mult + add   -> USD/bbl  = series_usd_bbl * mult + add
