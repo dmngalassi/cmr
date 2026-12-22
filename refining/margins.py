@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from calculators.refining.mass_balance import (
+from refining.mass_balance import (
     M3_PER_BBL, assay_yields, bbl, load_refining_cfg, output_dir, resolve_mode,
 )
 from utils.paths import get_data_root

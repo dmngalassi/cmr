@@ -8,10 +8,14 @@ eia_spot:
   RNGWHHD:                  {route: natural-gas/pri/fut, uom: USD/MMBtu}
 
 # ---------------------------------------------------------------------------
-# Crude prices (calculators/refining/crude_prices.py, REFINERY_HYP.md 1.1), USD/bbl.
+# Crude prices (refining/crude_prices.py, REFINERY_HYP.md 1.1), USD/bbl.
 # Each crude = base M1 + either
-#   diff : ticker of a diff vs base, matched on matkey (not mseries)
-#   add  : fixed adjustments, summed
+#   diff     : ticker of a diff vs base, matched on matkey (not mseries)
+#   wcs_file : monthly WCS Hardisty discount (forward filled when not published yet)
+#              + beta x (driver - driver average over the WCS month), drivers in USD/bbl
+#              minus_base: true  -> driver = ticker - base (HSFO - CL)
+#              minus_base: false -> the ticker is already a diff vs base
+#              + add (fixed adjustments, summed)
 # Not used by price_deck yet.
 # ---------------------------------------------------------------------------
 crude_prices:
@@ -20,9 +24,16 @@ crude_prices:
   crudes:
     MEH:  {diff: HOU_CL,  assumed: false}    # WTI Houston
     MARS: {diff: MARS_CL, assumed: false}
-    CLK:                                     # Cold Lake: no market price, see IMP-021
-      add: {hardisty_discount: -20, pipeline_to_usgc: 8.8}
+    CLK_HARDISTY: &clk                       # Cold Lake at Hardisty, WCS as proxy
+      wcs_file: wcs_hardisty_monthly.csv     # refining/extra_data/, delivery month M is priced in M-1
+      drivers:                               # betas: monthly changes 2017-2026, ex Aug-2018 to Apr-2019
+        HSFO_USGC: {beta: 0.21, minus_base: true}
+        MARS_CL:   {beta: 0.47, minus_base: false}
+      low_confidence_before: 2024-06-01      # full pipelines before the Trans Mountain expansion
       assumed: true
+    CLK:                                     # Cold Lake at the US Gulf = Hardisty + pipeline
+      <<: *clk
+      add: {pipeline_to_usgc: 8.8}           # South Bow (Keystone) heavy spot tariff, 01-09-2026
 
 # ---------------------------------------------------------------------------
 # Price deck: every priced stream, built from the EIA spot series.

@@ -16,7 +16,7 @@ from __future__ import annotations
  
 import pandas as pd
  
-from calculators.refining.mass_balance import load_refining_cfg
+from refining.mass_balance import load_refining_cfg
 from utils.paths import get_data_root
 from utils.savers import save_formatted_parquet
  

@@ -7,9 +7,9 @@ Needs data/eia/spot/raw.parquet (fetchers/prices/fetch_eia_spot.py) to exist.
 
 import pandas as pd
 
-from calculators.refining.margins import run_refinery_margins
-from calculators.refining.mass_balance import load_refining_cfg, run_mass_balance
-from calculators.refining.price_deck import run_price_deck
+from refining.margins import run_refinery_margins
+from refining.mass_balance import load_refining_cfg, run_mass_balance
+from refining.price_deck import run_price_deck
 
 
 def run_refining_pipeline(configs: list[str] | None = None, modes: list[str] | None = None,
