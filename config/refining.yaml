@@ -36,6 +36,44 @@ crude_prices:
       add: {pipeline_to_usgc: 8.8}           # South Bow (Keystone) heavy spot tariff, 01-09-2026
 
 # ---------------------------------------------------------------------------
+# Final product prices (refining/final_products.py, REFINERY_HYP.md 1.2).
+# Every product is priced for the month of the base crude M1. One rule each:
+#   shape  : EIA Gulf spot (series_id) + slope of this futures curve
+#            seasonal : take the RB grade change out of the slope, average of the last `years`
+#            bridge   : days when the base is on April but the Gulf is still winter grade
+#   shape_swap + shape_spot : EIA Gulf spot (series_id) + swap at the base month - spot of the
+#            same product as the swap
+#   swaps  : {ticker: weight}, read directly at the base month
+#   usd_t  : fixed USD/t
+# Not used by price_deck yet.
+# ---------------------------------------------------------------------------
+final_products:
+  source: historical            # data/prices/historical (Barchart, frozen at 18-12-2026)
+  base: CL
+  start: 2017-01-10             # same first day as crude_prices
+  products:
+    GASOLINE:                                # USGC conventional regular
+      series_id: EER_EPMRU_PF4_RGC_DPG
+      shape: RB
+      seasonal:
+        years: 3
+        steps:                               # RB step from_month -> next month changes the grade
+          - {from_month: 3, measure_months: [1, 2]}   # to summer grade, measured in Jan-Feb
+          - {from_month: 9, measure_months: [7, 8]}   # to winter grade, measured in Jul-Aug
+      bridge: {target_month: 4, until: "03-14", measure: ["03-18", "03-31"]}   # MM-DD
+      assumed: false
+    ULSD: {swaps: {ULSD_USGC: 1.0},             assumed: false}   # Gulf Coast ULSD (Platts) swap
+    JET:                                     # = ULSD swap + regrade of the day (EIA jet - EIA ULSD)
+      series_id: EER_EPJK_PF4_RGC_DPG
+      shape_swap: ULSD_USGC
+      shape_spot: EER_EPD2DXL0_PF4_RGC_DPG
+      assumed: true                          # the regrade is assumed flat over the next 1-2 months
+    LPG:  {swaps: {C3_MB: 0.6, C4_MB: 0.4},     assumed: true}    # split assumed, from the model LPG density 0.540
+    LSFO: {swaps: {FO1_NYH: 1.0},               assumed: false}   # 1% fuel oil, New York
+    HSFO: {swaps: {HSFO_USGC: 1.0},             assumed: false}
+    PETCOKE: {usd_t: 80,                        assumed: true}    # no market quote
+
+# ---------------------------------------------------------------------------
 # Price deck: every priced stream, built from the EIA spot series.
 # Three ways to price a stream:
 #   base + mult + add   -> USD/bbl  = series_usd_bbl * mult + add

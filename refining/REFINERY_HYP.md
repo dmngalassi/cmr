@@ -40,6 +40,54 @@ Script: `refining/crude_prices.py`. Parameters: `crude_prices` in `config/refini
 
 ### 1.2 Final products
 
+All prices in USD/bbl, except petcoke in USD/t. Every product is priced for the contract month of CL M1, like the crudes.
+Script: `refining/final_products.py`. Parameters: `final_products` in `config/refining.yaml`.
+
+| Product | Formula | Source | Type |
+|---|---|---|---|
+| GASOLINE | EIA spot + RB shape, without the seasonal grade change | EIA USGC conventional regular, Barchart RB | market |
+| ULSD | ULSD_USGC | Barchart JLY, Gulf Coast ULSD (Platts) swap | market |
+| JET | EIA spot + (ULSD_USGC - EIA ULSD spot) | EIA USGC jet and ULSD, Barchart JLY | assumed |
+| LPG | 0.60 x C3_MB + 0.40 x C4_MB | Barchart Mont Belvieu swaps | assumed |
+| LSFO | FO1_NYH | Barchart 1% fuel oil New York swap | market |
+| HSFO | HSFO_USGC | Barchart USGC HSFO swap | market |
+| PETCOKE | 80 USD/t | none | assumed |
+
+**Shape of gasoline (RB)**
+- **Why a shape (gasoline and jet):** the EIA spot is a price for the current month, while CL M1 is one or two months ahead. The spot gives the Gulf level, the futures curve moves it to the crude month.
+- **CL month = futures M1:** shape = M2 - M1 (one month from the spot).
+- **CL month = futures M2** (after CL expiry): shape = M3 - M1 (two months from the spot).
+- **How good is it:** tested on ULSD, the only one with a real Gulf swap, 2017 to 2026. EIA + HO shape is on average 1.19 from the swap, against 2.72 with the spot alone. 2022: 2.56. 2026: 4.25. Worst day: 18.1 on 31-10-2022. Expect errors of this kind on gasoline.
+
+**Shape of jet (Gulf ULSD swap)**
+- Shape = ULSD_USGC at the CL month - EIA ULSD spot of the same day. It is the same as ULSD swap + regrade of the day (EIA jet - EIA ULSD).
+- **Assumption:** the regrade stays the same for the next one or two months. There is no jet curve to check it: NWE jet (JUJ) is on Barchart but empty.
+- **Why not swap M1 as the current month:** the swap is a monthly average, so late in the month it lags the spot (average gap 3.8 after the 20th, against 1.7 in the first ten days).
+
+**Gasoline seasonality**
+- **Problem:** RB changes grade between March and April (to summer) and between September and October (to winter). The Gulf spot does not change on the same days, so this step must not go into the shape.
+- **Fix:** when the shape crosses one of these steps, take out its grade part = that step minus the next clean step. We use the average of the previous 3 years, measured in January-February and July-August.
+- **Bridge, about 21 February to 14 March:** CL is on April (summer) but the Gulf still sells winter gasoline. Price = RB April + average (EIA spot - RB April) of 18-31 March in the previous 3 years. Tested error 1.4, against 4.2 without it.
+- **Autumn has no bridge:** it was worse in the test (4.1 against 2.8). From about 21 August the October price stays on summer grade until the Gulf spot switches.
+- RB history starts in 12-2014, so 2017 uses two years instead of three.
+
+**Other products**
+- **LPG:** the 60/40 split comes from the model LPG density (0.540). Mont Belvieu prices, no transport to the refinery.
+- **LSFO:** New York, not the Gulf. There is no Gulf low-sulphur fuel oil price in the data.
+- **ULSD:** we have the real Gulf swap for the CL month, so it is used instead of EIA + HO shape.
+- **ULSD, LPG, LSFO and HSFO** are swaps, read directly at the CL month (`matkey`), so they need no shape.
+
+**Limits**
+- In very tight markets the Gulf curve can differ a lot from the futures. Example, 26-10-2026: ULSD with the shape method 193.86 against 185.17 for the real swap.
+- The jet - ULSD gap in the model is always the EIA spot regrade of the day.
+- When a futures contract is squeezed just before it expires, the shape is distorted (HO, end of April 2022).
+- The gasoline price can jump when the bridge starts, because it stops following the spot. Largest case: +16.8 on 23-02-2026, after the Gulf spot had fallen about 12 below RB M1.
+
+**Data**
+- Source: `data/eia/spot/raw.parquet` and `data/prices/historical`, daily, from 10-01-2017 to 18-12-2026.
+- Missing EIA day (17 days, plus the last 3): EIA - RB M1 and the regrade keep their last value, RB and the ULSD swap move. Gasoline error 0.8 for one day, against 1.8 if the spot itself is held.
+- Missing swap: last value of the same contract month. All these rows are marked `filled`.
+
 ### 1.3 Intermediates
 
 ## 2. Correlations and yields
