@@ -88,4 +88,10 @@ jobs:
     run: [fetchers.snd.jodi.fetch_jodi_production:run_jodi_production]
     outputs: ["data/jodi/production/*.parquet", "data/jodi/other_sources/*.parquet"]
   
-  
+    # ---------------- RINs (EPA EMTS, ~3 weeks lag, recent weeks revised) ----------------
+  rins_epa:
+    run:
+      - fetchers.rins.fetch_epa_rins:run_fetch_epa_rins
+      - standardizers.stdize_epa_rins:run_stdize_epa_rins
+    days: [mon, tue, wed, thu, fri]
+    outputs: ["data/rins/epa/raw.parquet"]
