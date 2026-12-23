@@ -25,8 +25,11 @@ Free daily crude diffs not available (EIA Table 19 stops Jun-2025). Started Barc
 Report v1 reviewed. Backlog created (IMP-001 to IMP-011).
 Agreed priority: market prices first (crude diffs, fuel oil, intermediates), then VGO characterisation and quality pricing.
 19-12-2026
-Report v1 published: reports/04_refinery_margin_model.pdf (22 pages).
+Report v1 published: reports/refining/04_refinery_margin_model.pdf (22 pages).
 Engine v1: 4 configs × 3 modes × 3 crudes, 14-06-2006 to 15-12-2026.
 20-12-2026
 Found new data on barchart - got premium sub trial and pulling as many data as possible
 define the restructuring of prices data. From data/tickers to data/{provider_name}/tickers
+23-12-2026
+Report published: reports/refining/05_refinery_model_hypothesis.pdf (prices, octane, yields and costs agreed for the refinery model; yields and octane not coded yet).
+reports/ split into refining, books_strategies and models.

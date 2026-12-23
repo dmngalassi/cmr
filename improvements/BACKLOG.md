@@ -1,6 +1,6 @@
 # Backlog: refinery margin engine
 
-Source: report v1 (`reports/04_refinery_margin_model.pdf`) review, 20-12-2026. Prices/data items from IMP-013 on (21-12-2026). IMP-021/022 created in the Barchart Data thread (renumbered from 013/014, 22-12-2026).
+Source: report v1 (`reports/refining/04_refinery_margin_model.pdf`) review, 20-12-2026. Prices/data items from IMP-013 on (21-12-2026). IMP-021/022 created in the Barchart Data thread (renumbered from 013/014, 22-12-2026).
 
 | Id | Topic | Problem in v1 | Proposed approach | Prio | Status |
 |---|---|---|---|---|---|

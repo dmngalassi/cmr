@@ -189,7 +189,7 @@ Agreed, NOT coded yet: the model still sells every gasoline component at the GAS
 - The ratio 0.38 is weak: four points between 0.21 and 0.50. The pump spread follows the trend, not the spikes (wholesale was about 50 c/gal at the end of September 2026).
 - Reformate is probably too low: on 14-02-2025 Argus had it 19 USD/bbl above regular, the straight line with the wholesale spread of that day gives 9. Part of the rest is its low vapour pressure, which we do not price.
 - No blending limits (octane, vapour pressure, benzene): every component is sold at its own value.
-- **Effect** (old prices, average 2025, super complex, first run with alkylate at 92.5): normal +1.1 WTI, +0.8 Mars, +0.4 Cold Lake; max gasoline +4.0, +2.9, +2.2 USD/bbl.
+- **Effect** (old prices, average 2025, super complex): normal +1.2 WTI, +0.9 Mars, +0.5 Cold Lake; max gasoline +4.0, +3.0, +2.3 USD/bbl.
 
 **Slurry and UCO**
 
@@ -238,7 +238,7 @@ Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 
 | Cold Lake | 83.4 | 86.9 | 83.6 |
 
 - **Check:** a semi-regenerative plant reports 81 to 86 weight % at RON 93 to 97, so the formula is a bit optimistic.
-- **Limit:** reformate is priced as 87 octane gasoline, without the premium for its higher octane.
+- **Price:** reformate gets the octane value of section 1.4 (agreed, NOT coded yet). Until then the model sells it as 87 octane gasoline.
 
 **Hydrogen consumption** - agreed, NOT coded yet: the model still uses fixed values (DHT 1.0, HC 2.5, KHT 0.15 weight % of feed).
 
