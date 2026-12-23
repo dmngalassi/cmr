@@ -1,6 +1,7 @@
-"""Daily EIA spot prices used by the refinery margin model.
+"""EIA prices used by the refinery margin model: daily spot prices and weekly pump prices.
 
-Series list lives in config/refining.yaml (block `eia_spot`). Values are kept
+Series list lives in config/refining.yaml (block `eia_spot`; `frequency` is daily when not
+given, weekly for the pump prices of the octane value). Values are kept
 as EIA reports them (crude USD/bbl, products USD/gal, gas USD/MMBtu); the
 x42 conversion and all differentials are applied later, in the margin stage.
 
@@ -33,12 +34,12 @@ SOURCE = "EIA spot"
 RAW_COLUMNS = ["valuedate", "asof", "series_id", "value", "uom", "source"]
 
 
-def _get_page(api_key: str, route: str, series_id: str, offset: int) -> dict:
-    """Request one page of daily data for one series, with retries."""
+def _get_page(api_key: str, route: str, series_id: str, offset: int, frequency: str) -> dict:
+    """Request one page of data for one series, with retries."""
     url = EIA_BASE_URL.format(route=route)
     params = [
         ("api_key", api_key),
-        ("frequency", "daily"),
+        ("frequency", frequency),
         ("data[0]", "value"),
         (f"facets[{SERIES_FACET}][]", series_id),
         ("sort[0][column]", "period"),
@@ -72,12 +73,12 @@ def _get_page(api_key: str, route: str, series_id: str, offset: int) -> dict:
     return {}
 
 
-def _fetch_series(api_key: str, route: str, series_id: str) -> pd.DataFrame:
-    """Return all daily observations for one series as period/value rows."""
+def _fetch_series(api_key: str, route: str, series_id: str, frequency: str = "daily") -> pd.DataFrame:
+    """Return all observations for one series as period/value rows."""
     rows, offset = [], 0
 
     while True:
-        response = _get_page(api_key, route, series_id, offset)
+        response = _get_page(api_key, route, series_id, offset, frequency)
         page = response.get("data", [])
         rows.extend(page)
         total = int(response.get("total", len(rows)) or 0)
@@ -129,7 +130,7 @@ def run_eia_spot() -> None:
     frames = []
     for series_id, spec in series_cfg.items():
         print(f"  {series_id}: pulling from {spec['route']}...")
-        data = _fetch_series(api_key, spec["route"], series_id)
+        data = _fetch_series(api_key, spec["route"], series_id, spec.get("frequency", "daily"))
         period = pd.to_datetime(data["period"], format="%Y-%m-%d")
         print(f"    {len(data):,} rows, {period.min():%d-%m-%Y} to {period.max():%d-%m-%Y}")
 

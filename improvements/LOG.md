@@ -33,3 +33,4 @@ define the restructuring of prices data. From data/tickers to data/{provider_nam
 23-12-2026
 Report published: reports/refining/05_refinery_model_hypothesis.pdf (prices, octane, yields and costs agreed for the refinery model; yields and octane not coded yet).
 reports/ split into refining, books_strategies and models.
+Refinery engine v2: new yields (reformer, H2, FCC, H2S), market prices, octane value and net margin after RIN. History from 10-01-2017. Results in refining/REFINERY_HYP.md section 3.

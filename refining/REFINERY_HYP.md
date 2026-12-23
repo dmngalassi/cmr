@@ -110,9 +110,9 @@ Scripts: `refining/rin_cost.py`, then `refining/intermediates.py`. Parameters: `
 | COKER_GASOIL | VGO - treating cost | no | assumed |
 | LCO | GASOIL | no | assumed |
 | FCC_C4 | IC4_MB, Mont Belvieu isobutane | no | assumed |
-| SLURRY_LS (VGO sulphur below 0.5 %: WTI) | LSFO, NOT coded yet | yes, sold | assumed |
-| SLURRY_HS (Mars, Cold Lake) | HSFO, NOT coded yet | yes, sold | assumed |
-| UCO (unconverted oil of the hydrocracker) | VGO, NOT coded yet | yes, sold | assumed |
+| SLURRY_LS (VGO sulphur below 0.5 %: WTI) | LSFO | yes, sold | assumed |
+| SLURRY_HS (Mars, Cold Lake) | HSFO | yes, sold | assumed |
+| UCO (unconverted oil of the hydrocracker) | VGO | yes, sold | assumed |
 
 Streams marked "no" are always processed in the current configurations: their price only splits the margin between units. Hydrogen and fuel gas keep their Henry Hub formulas.
 
@@ -155,7 +155,7 @@ Streams marked "no" are always processed in the current configurations: their pr
 
 ### 1.4 Octane value of the gasoline components
 
-Agreed, NOT coded yet: the model still sells every gasoline component at the GASOLINE price.
+Scripts: `refining/octane.py` (value of one point), then `refining/price_deck.py`. Parameters: `octane_value` and `price_deck` in `config/refining.yaml`.
 
 **Rule:** price of the component = GASOLINE + (AKI - 87) x octane value. AKI = (RON + MON) / 2. GASOLINE is regular, 87 AKI.
 
@@ -199,7 +199,7 @@ Agreed, NOT coded yet: the model still sells every gasoline component at the GAS
 
 ### 1.5 Costs
 
-Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 160 to 180 MMBtu per t. All the other numbers of `margin_model` stay.
+Reviewed on 23-12-2026. One change: gas for hydrogen from 160 to 180 MMBtu per t. All the other numbers of `margin_model` stay.
 
 - **Hydrogen** (USD/t) = 180 x Henry Hub + 300. Gas use from EIA (AEO 2026 assumptions, plant without carbon capture: 0.18 MMBtu per kg). The 300 covers operation and maintenance (about 140 in the EIA table) and part of the plant cost.
 - **Total cost check:** Valero, US Gulf Coast, first nine months of 2025: 4.50 USD/bbl of operating expenses, without depreciation. Our super complex in 2025 (energy + variable + fixed, before the hydrogen change): WTI 3.5, Mars 4.4, Cold Lake 4.7.
@@ -222,13 +222,13 @@ Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 
 
 ### 2.1 Correlations
 
-**Reformer (REF)** - agreed, NOT coded yet: the model still uses 84 + 0.25 x (N+2A - 68.3) for reformate and 3.0 + 0.04 x (N+2A - 68.3) for H2, N+2A in weight %.
+**Reformer (REF)** - before 23-12-2026: 84 + 0.25 x (N+2A - 68.3) for reformate, N+2A in weight %.
 
 - **N+2A** = naphthenes + 2 x aromatics of the heavy naphtha (reformer feed). High = more reformate, less gas.
 - **Reformate, vol %** = 142.7914 - 0.77033 x RON + 0.219122 x (N+2A), with N+2A in **volume %**. Source: Fahim, Fundamentals of Petroleum Refining, table 5.3, read from a second-hand copy; to be checked on the book.
 - **Units:** the assays give N and A in weight %. Converted with typical densities: paraffins 0.700, naphthenes 0.775, aromatics 0.870. Yield goes back to weight % with reformate density 0.795 and the feed density of each crude.
 - **RON (our choice):** 96 for normal and max diesel, 100 for max gasoline. More RON = less reformate.
-- **H2:** to be decided. The book formula has to be verified first; until then the old rule stays.
+- **H2:** the old rule stays until the book formula is verified: H2 of the mode (3.0, or 3.3 in max gasoline) + 0.04 x (N+2A - 68.3), N+2A in weight %.
 - **Gas and LPG:** what is left, split as in the base yields.
 
 | Reformate, weight % | Old | New, RON 96 | New, RON 100 |
@@ -238,9 +238,10 @@ Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 
 | Cold Lake | 83.4 | 86.9 | 83.6 |
 
 - **Check:** a semi-regenerative plant reports 81 to 86 weight % at RON 93 to 97, so the formula is a bit optimistic.
-- **Price:** reformate gets the octane value of section 1.4 (agreed, NOT coded yet). Until then the model sells it as 87 octane gasoline.
+- **Price:** with the octane value of section 1.4, by RON of the mode.
+- **Feed density:** the one of the cuts that carry naphthenes and aromatics (65 to 150 C), in every mode.
 
-**Hydrogen consumption** - agreed, NOT coded yet: the model still uses fixed values (DHT 1.0, HC 2.5, KHT 0.15 weight % of feed).
+**Hydrogen consumption** - before 23-12-2026: fixed values (DHT 1.0, HC 2.5, KHT 0.15 weight % of feed). The treating cost of section 1.3 still uses the fixed 1.0 and 0.15, one number for all crudes.
 
 | Unit | Rule, H2 in weight % of feed | WTI | Mars | Cold Lake |
 |---|---|---|---|---|
@@ -262,7 +263,7 @@ Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 
 - **Modern cokers** at low pressure make less coke, about 1.45 x CCR in one example. We keep 1.6 (our choice), so Mars and Cold Lake margins are on the low side.
 - **Limits:** WTI (CCR 2.4) is far below the range of the data, so its coker yields are not reliable. Cold Lake (28.7) is slightly above it.
 
-**Catalytic cracker (FCC)** - agreed, NOT coded yet: the model still uses the same yields for every crude.
+**Catalytic cracker (FCC)** - before 23-12-2026: the same yields for every crude.
 
 - **K factor** (Watson / UOP K) = (boiling point in degrees Rankine)^(1/3) / density. High = paraffinic, easy to crack. Low = aromatic: the catalyst cannot break the rings, so more LCO and slurry.
 - **Boiling point:** our estimate, the middle of each VGO cut of the assay, weighted by volume.
@@ -287,7 +288,7 @@ Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 
 - **Limit, WTI:** its K (12.46) is above the range of the paper. It is only used as the reference point.
 - **Effect** (old prices, average 2025): Mars -0.3 and Cold Lake -0.6 USD/bbl in complex, about half in super complex.
 
-**Hydrocracker (HC) and H2S** - agreed, NOT coded yet: the model still sells 100 + H2 as products and gives no weight to the H2S.
+**Hydrocracker (HC) and H2S** - before 23-12-2026: 100 + H2 was sold as products, with no weight for the H2S.
 
 - **Yields** depend on the mode, not on the crude. The unit adds H2 and opens the rings, so a harder feed needs more temperature and more H2 but reaches the same conversion. The H2 rule is above (2.5 + 0.19 x S%).
 - **H2S:** the sulphur of the feed leaves as H2S, which is not a product. H2S = 1.063 x S% of the feed (34.08 / 32.06).
@@ -299,8 +300,8 @@ Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 
 |---|---|---|---|
 | HC: H2S | 0.2 | 2.5 | 3.7 |
 | HC: products | 102.4 | 100.5 | 99.5 |
-| DHT: H2S | 0.1 | 1.5 | 2.4 |
-| DHT: products | 100.6 | 99.4 | 98.7 |
+| DHT: H2S | 0.1 | 1.6 | 2.5 |
+| DHT: products | 100.6 | 99.4 | 98.5 |
 
 - **Check on the H2 rule:** H2 needed = hydrogen in the products - hydrogen in the feed (feed hydrogen % = 26 - 15 x density, typical values for the products). It gives 1.9 / 2.7 / 3.2 against 2.5 / 2.9 / 3.2 of our rule.
 - **Effect** (old prices, average 2025, super complex): HC -0.5 Mars and -0.8 Cold Lake, DHT -0.3 Mars and -0.5 Cold Lake USD/bbl.
@@ -311,7 +312,7 @@ Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 
 
 - **ISOM:** no change, 97 % isomerate (Penn State FSC 432 gives the same number).
 - **NHT:** no change, 99 % treated naphtha. The sulphur of the naphtha is low, so the H2S is ignored.
-- **KHT:** agreed, NOT coded yet: H2S taken out of the products with the same rule as the DHT, using the kerosene sulphur of the assay. Effect about -0.05 USD/bbl for Mars and Cold Lake.
+- **KHT:** H2S taken out of the products with the same rule as the DHT, using the kerosene sulphur of the assay. Effect about -0.05 USD/bbl for Mars and Cold Lake.
 - **ALKY:** no change, 94 % alkylate, 5 % LPG, 1 % fuel gas of the FCC C4.
   - One butylene (56 kg) + one isobutane (58 kg) = 114 kg of alkylate.
   - Typical FCC C4 (Ullmann): 37 % isobutane, 50 % butylenes, 13 % butane. Using all the butylenes needs 52 of isobutane, so 15 are missing.
@@ -337,3 +338,28 @@ No change to the modes (agreed). Yields for WTI, weight %; the crude effects of 
 - **Check, FCC:** a KBR pilot test at conversion 66 gives gasoline 47, LCO 24, slurry 9.
 - **Limit, FCC in max diesel:** the K rule brings the conversion to 53 for Mars and 47 for Cold Lake, below the lowest KBR test (59). We keep it (our choice).
 - **Limit, HC in max diesel:** the hydrogen balance suggests about 0.3 less H2 than in normal mode. We keep 2.5.
+
+## 3. Margins with the new model
+
+Coded on 23-12-2026. Chain: price scripts, `octane.py`, `price_deck.py`, `mass_balance.py`, `margins.py`, all run by `runners/run_refining_pipeline.py`.
+
+- **Net margin** = products - crude - energy - variable and fixed costs. Gasoline and ULSD at full price.
+- **Net margin after RIN** = net margin - RIN cost x barrels of gasoline and ULSD made, per barrel of crude. This is the one to look at.
+- **One price per stream:** the old separate sale prices are gone, because section 1.3 already gives market type prices. Only the surplus H2 has its own value (fuel).
+- **History** starts on 10-01-2017 (it was 14-06-2006): crude and RIN prices do not go further back.
+
+Super complex, normal mode, average 2025, USD/bbl. Test with one pump price per month instead of weekly:
+
+| | WTI | Mars | Cold Lake |
+|---|---|---|---|
+| Old model | 13.9 | 13.2 | 15.6 |
+| New yields | +0.6 | -0.3 | -1.4 |
+| New crude prices | -0.4 | -1.2 | -1.9 |
+| New product prices and H2 cost | -1.1 | -1.0 | -0.9 |
+| Octane value | +1.2 | +0.9 | +0.5 |
+| **Net margin** | **14.3** | **11.5** | **11.9** |
+| RIN cost | -3.5 | -3.5 | -3.6 |
+| **Net margin after RIN** | **10.8** | **8.0** | **8.2** |
+
+- **Check:** Valero, US Gulf Coast, January to September 2025: refining margin 11.24 - operating expenses 4.50 = 6.7 USD/bbl before depreciation. Ours after RIN in the same months: WTI 10.0, Mars 6.8, Cold Lake 7.3. Valero runs a mix of crudes, with stops and real blending limits, so a model a bit above is expected.
+- **Limit, 20-04-2020:** WTI was negative that day, so the margin (above 60 USD/bbl) has no meaning. Leave it out of averages.

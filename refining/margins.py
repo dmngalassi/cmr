@@ -7,13 +7,16 @@ Mental model, per unit u and day d (USD on the 100 t basis):
     cash_u   = gross_u - energy_u - var_opex_usd_t x feed_t
     net_u    = cash_u - fixed_u   (fixed = config USD/t crude x basis, split by Nelson x feed)
 
-Sales adjustment: a stream that leaves the refinery unprocessed is worth its
-market (sale) price, not its transfer price:
-  - intermediates listed in price_deck.sales (e.g. atm residue in a hydroskimmer
-    -> LSFO or HSFO by sulphur, naphtha -> naphtha price);
-  - a net H2 surplus -> burned as fuel (h2_fuel_gj_per_t x gas USD/GJ).
-The difference (sale - transfer) x tonnes sold is booked to the producing
-units pro rata, so the units still add up to the refinery (checked every run).
+Every stream has one price, used both between units and when it is sold: the prices of
+the intermediates are already market prices or are worked back from one. Only exception,
+the sales adjustment: a net H2 surplus is burned as fuel (h2_fuel_gj_per_t x gas USD/GJ).
+The difference (fuel - H2 price) x tonnes is booked to the producing units pro rata, so
+the units still add up to the refinery (checked every run).
+
+RIN: the prices of US gasoline and ULSD include the RIN cost, which the refinery pays back:
+    net after RIN = net - RIN cost of the day x barrels of gasoline and ULSD made / barrels of crude
+Example, WTI super complex, 14-02-2025: 13.76 - 4.58 x 0.646 = 13.76 - 2.96 = 10.81 USD/bbl.
+Only at refinery level: it is a cost of selling, not of one unit.
 
 Inputs : data/refining/price_deck.parquet
          data/refining/<config>/<mode>/<crude>/unit_balance.parquet
@@ -37,7 +40,8 @@ TOL = 1e-9
 UNIT_COLUMNS = ["valuedate", "asof", "unit", "feed_t", "gross", "energy", "var_opex",
                 "cash", "fixed", "net", "net_usd_bbl_crude"]
 REFINERY_COLUMNS = ["valuedate", "asof", "crude_usd_bbl", "products_usd_bbl", "gross_usd_bbl",
-                    "cash_usd_bbl", "net_usd_bbl", "h2_import_t", "ng_bought_gj"]
+                    "cash_usd_bbl", "net_usd_bbl", "rin_usd_bbl", "net_after_rin_usd_bbl",
+                    "h2_import_t", "ng_bought_gj"]
 
 
 def _deck_wide(deck: pd.DataFrame, col: str) -> pd.DataFrame:
@@ -52,24 +56,28 @@ def _to_usd_t(usd_bbl: pd.Series, usd_t: pd.Series, density: float) -> pd.Series
     return usd_bbl / (density * M3_PER_BBL)
 
 
-def _sale_stream(spec: dict, s_wt: float | None, stream: str) -> str:
-    """Deck stream whose price applies when `stream` is sold unprocessed."""
-    if "price" in spec:
-        return spec["price"]
-    rule = spec["by_sulphur"]
-    if s_wt is None:
-        print(f"  WARNING {stream}: no sulphur in assay, sold as '{rule['high']}'.")
-        return rule["high"]
-    return rule["low"] if s_wt < rule["max_s"] else rule["high"]
+def _pick_prices(deck: pd.DataFrame, pick: dict, props: dict, crude: str, mode_cfg: dict) -> pd.DataFrame:
+    """Streams with a price by crude or by mode: keep the right version and give it the stream name.
+    Mars, max_gasoline: crude_mars -> crude, ar_hs -> ar, reformate_100 -> reformate."""
+    chosen = {"crude": f"crude_{crude}", "reformate": f"reformate_{mode_cfg['reformer_ron']}"}
+    for stream, judged_on in pick["by_sulphur"].items():
+        s_wt = props.get(judged_on, {}).get("s")
+        if s_wt is None:
+            raise KeyError(f"{stream}: no sulphur for '{judged_on}' in the assay of {crude}.")
+        chosen[stream] = f"{stream}_{'ls' if s_wt < pick['max_s'] else 'hs'}"
+    missing = sorted(set(chosen.values()) - set(deck["stream"]))
+    if missing:
+        raise KeyError(f"Streams {missing} not in the price deck.")
+    print("  prices: " + ", ".join(chosen.values()))
+    return deck.replace({"stream": {version: stream for stream, version in chosen.items()}})
 
 
 def build_margins(balance: pd.DataFrame, deck: pd.DataFrame, cfg: dict,
                   config: str, mode: str, crude: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     mm = cfg["margin_model"]
-    # crude-specific price if the deck has one (stream crude_<name>), else the generic crude
-    if f"crude_{crude}" in set(deck["stream"]):
-        deck = deck[deck["stream"] != "crude"].replace({"stream": {f"crude_{crude}": "crude"}})
-        print(f"  crude priced as crude_{crude}")
+    mode_cfg = resolve_mode(mm, mode)
+    _, _, _, props = assay_yields(mm["assays"][crude], mode_cfg)
+    deck = _pick_prices(deck, cfg["price_deck"]["pick"], props, crude, mode_cfg)
 
     densities = balance.groupby("stream")["density"].first()
     streams = sorted(balance["stream"].unique())
@@ -110,25 +118,14 @@ def build_margins(balance: pd.DataFrame, deck: pd.DataFrame, cfg: dict,
     # daily gross at transfer prices: date x unit
     gross = prices @ net_t.T
 
-    # sales adjustment for streams leaving the refinery unprocessed
+    # sales adjustment: surplus H2 is burned as fuel
     ref_net_t = net_t.sum(axis=0)
-    _, _, _, props = assay_yields(mm["assays"][crude], resolve_mode(mm, mode))
-    sales_cfg = cfg["price_deck"].get("sales", {})
-    sale_prices = {}
-    for stream, spec in sales_cfg.items():
-        if stream in ref_net_t and ref_net_t[stream] > TOL:
-            target = _sale_stream(spec, props.get(stream, {}).get("s"), stream)
-            sale_prices[stream] = _to_usd_t(usd_bbl[target], usd_t[target], densities[stream])
-            print(f"  {stream} sold unprocessed ({ref_net_t[stream]:.2f} t) at '{target}'")
-    if "hydrogen" in ref_net_t and ref_net_t["hydrogen"] > TOL:
-        sale_prices["hydrogen"] = mm["h2_fuel_gj_per_t"] * gas_usd_gj    # surplus H2 burned as fuel
-
     sales_adj = pd.Series(0.0, index=prices.index)
-    for stream, sale_p in sale_prices.items():
-        adj = ref_net_t[stream] * (sale_p - prices[stream])                 # USD per day
-        share = out_t[stream] / out_t[stream].sum()
-        gross = gross + adj.values[:, None] * share.values[None, :]
-        sales_adj = sales_adj + adj
+    if ref_net_t.get("hydrogen", 0.0) > TOL:
+        fuel_value = mm["h2_fuel_gj_per_t"] * gas_usd_gj
+        sales_adj = ref_net_t["hydrogen"] * (fuel_value - prices["hydrogen"])   # USD per day
+        share = out_t["hydrogen"] / out_t["hydrogen"].sum()
+        gross = gross + sales_adj.values[:, None] * share.values[None, :]
 
     energy = pd.DataFrame(gas_usd_gj.values[:, None] * energy_gj.values[None, :],
                           index=prices.index, columns=units)
@@ -162,6 +159,10 @@ def build_margins(balance: pd.DataFrame, deck: pd.DataFrame, cfg: dict,
     ref["gross_usd_bbl"] = gross.sum(axis=1) / crude_bbl
     ref["cash_usd_bbl"] = cash.sum(axis=1) / crude_bbl
     ref["net_usd_bbl"] = net.sum(axis=1) / crude_bbl
+    rin_streams = [s for s in cfg["price_deck"]["rin_streams"] if s in ref_net_t]
+    rin_bbl = sum(bbl(ref_net_t[s], densities[s]) for s in rin_streams)
+    ref["rin_usd_bbl"] = usd_bbl["rin_cost"].reindex(prices.index) * rin_bbl / crude_bbl
+    ref["net_after_rin_usd_bbl"] = ref["net_usd_bbl"] - ref["rin_usd_bbl"]
     ref["h2_import_t"] = -ref_net_t.get("hydrogen", 0.0)
     ref["ng_bought_gj"] = energy_gj.sum() - fg_made_t * mm["fuel_gas_gj_per_t"]
     ref["asof"] = asof
@@ -197,7 +198,8 @@ def run_refinery_margins(config: str | None = None, mode: str | None = None,
     save_formatted_parquet(ref, folder / "refinery_margin.parquet", REFINERY_COLUMNS)
     last = ref.iloc[0]
     print(f"  {len(ref):,} days, last {last['valuedate']}: gross {last['gross_usd_bbl']:.2f} | "
-          f"cash {last['cash_usd_bbl']:.2f} | net {last['net_usd_bbl']:.2f} USD/bbl crude")
+          f"cash {last['cash_usd_bbl']:.2f} | net {last['net_usd_bbl']:.2f} | "
+          f"net after RIN {last['net_after_rin_usd_bbl']:.2f} USD/bbl crude")
     return ref
 
 

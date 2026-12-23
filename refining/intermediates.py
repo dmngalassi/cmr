@@ -131,7 +131,7 @@ def build_intermediates(cfg: dict) -> pd.DataFrame:
     rin = _load_rin_cost().reindex(dates)
     if rin["value"].isna().any():
         raise ValueError("rin_cost.parquet does not cover all dates. Run refining.rin_cost again.")
-    gas = _load_henry_hub(cfg["price_deck"]["series"]["henry_hub"]["series_id"], dates)
+    gas = _load_henry_hub(cfg["price_deck"]["henry_hub"], dates)
 
     frames = []
     for name, spec in block["streams"].items():

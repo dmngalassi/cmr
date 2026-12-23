@@ -6,6 +6,8 @@ eia_spot:
   EER_EPJK_PF4_RGC_DPG:     {route: petroleum/pri/spt,   uom: USD/gal}
   EER_EPLLPA_PF4_Y44MB_DPG: {route: petroleum/pri/spt,   uom: USD/gal}
   RNGWHHD:                  {route: natural-gas/pri/fut, uom: USD/MMBtu}
+  EMM_EPMPU_PTE_R30_DPG:    {route: petroleum/pri/gnd,   uom: USD/gal, frequency: weekly}   # premium at the pump, Gulf Coast
+  EMM_EPMRU_PTE_R30_DPG:    {route: petroleum/pri/gnd,   uom: USD/gal, frequency: weekly}   # regular at the pump, Gulf Coast
 
 # ---------------------------------------------------------------------------
 # Crude prices (refining/crude_prices.py, REFINERY_HYP.md 1.1), USD/bbl.
@@ -16,7 +18,6 @@ eia_spot:
 #              minus_base: true  -> driver = ticker - base (HSFO - CL)
 #              minus_base: false -> the ticker is already a diff vs base
 #              + add (fixed adjustments, summed)
-# Not used by price_deck yet.
 # ---------------------------------------------------------------------------
 crude_prices:
   source: historical            # data/prices/historical (Barchart, frozen at 18-12-2026)
@@ -45,7 +46,6 @@ crude_prices:
 #            same product as the swap
 #   swaps  : {ticker: weight}, read directly at the base month
 #   usd_t  : fixed USD/t
-# Not used by price_deck yet.
 # ---------------------------------------------------------------------------
 final_products:
   source: historical            # data/prices/historical (Barchart, frozen at 18-12-2026)
@@ -102,7 +102,7 @@ rin_cost:
 #   minus_rin : take the RIN cost off (the starting price is US gasoline or ULSD)
 #   treat     : take off hydrogen + energy + chemicals of this unit, t -> bbl with density
 #   cutter    : share of gasoil needed to thin the stream into fuel oil
-# LS / HS = below / above 0.5 % sulphur. Not used by price_deck yet.
+# LS / HS = below / above 0.5 % sulphur.
 # ---------------------------------------------------------------------------
 intermediates:
   source: historical            # data/prices/historical (Barchart, frozen at 18-12-2026)
@@ -121,81 +121,80 @@ intermediates:
     AR_HS:        {mix: {HSFO: 1.0}, assumed: true}
 
 # ---------------------------------------------------------------------------
-# Price deck: every priced stream, built from the EIA spot series.
-# Three ways to price a stream:
-#   base + mult + add   -> USD/bbl  = series_usd_bbl * mult + add
-#   usd_t               -> fixed USD/t (solids)
-#   hh_mmbtu_per_t      -> USD/t    = Henry Hub USD/MMBtu * hh_mmbtu_per_t + add_usd_t
-# assumed: true = no market quote, a transfer price we picked. The refinery
-# margin does not depend on these (they cancel between units); unit margins do.
+# Value of one octane point (refining/octane.py, REFINERY_HYP.md 1.4), USD/bbl:
+#   (premium - regular at the pump) x wholesale_share / (premium_aki - regular_aki) x 42
+# ---------------------------------------------------------------------------
+octane_value:
+  pump:                         # EIA weekly, Gulf Coast conventional, USD/gal (pulled by eia_spot)
+    premium: EMM_EPMPU_PTE_R30_DPG
+    regular: EMM_EPMRU_PTE_R30_DPG
+  wholesale_share: 0.38         # wholesale / pump spread, average of four dates (0.21 to 0.50): weak
+  regular_aki: 87
+  premium_aki: 93
+
+# ---------------------------------------------------------------------------
+# Price deck (refining/price_deck.py): which price each stream of the mass balance uses.
+#   price           -> name in crude_prices, final_products or intermediates (or RIN)
+#   price + aki     -> gasoline component: price + (aki - 87) x octane value. AKI: Gary & Handwerk, table 12.1
+#   usd_t           -> fixed USD/t
+#   hh_mmbtu_per_t  -> USD/t = Henry Hub USD/MMBtu * hh_mmbtu_per_t + add_usd_t
+# The same price is used between units and when the stream is sold.
 # ---------------------------------------------------------------------------
 price_deck:
-  series:                       # alias: EIA series_id as stored in data/eia/spot/raw.parquet
-    wti:       {series_id: RWTC,                     mult: 1}    # USD/bbl, Cushing
-    brent:     {series_id: RBRTE,                    mult: 1}    # USD/bbl
-    gasoline:  {series_id: EER_EPMRU_PF4_RGC_DPG,    mult: 42}   # USGC conv. regular, USD/gal
-    ulsd:      {series_id: EER_EPD2DXL0_PF4_RGC_DPG, mult: 42}   # USGC ULSD, USD/gal
-    jet:       {series_id: EER_EPJK_PF4_RGC_DPG,     mult: 42}   # USGC jet, USD/gal
-    propane:   {series_id: EER_EPLLPA_PF4_Y44MB_DPG, mult: 42}   # Mont Belvieu, USD/gal
-    henry_hub: {series_id: RNGWHHD,                  mult: 1}    # USD/MMBtu
+  henry_hub: RNGWHHD
   streams:
-    # --- crude (WTI Cushing for now; MEH/Houston diff not modelled) ---
-    crude:            {base: wti,      add: 0,     assumed: false}   # default crude price
-    crude_mars:       {base: wti,      add: -1.5,  assumed: true}    # used when crude = mars (no Mars quote in EIA)
-    crude_cold_lake:  {base: wti,      add: -5,    assumed: true}    # USGC-delivered heavy sour, placeholder
+    # --- crude: crude_<name of the assay> ---
+    crude_wti_light:  {price: MEH}
+    crude_mars:       {price: MARS}
+    crude_cold_lake:  {price: CLK}
     # --- final products ---
-    lpg:              {base: propane,  add: 0,     assumed: true}   # C3/C4 mix priced at propane
-    isomerate:        {base: gasoline, add: 0,     assumed: false}
-    reformate:        {base: gasoline, add: 0,     assumed: false}
-    fcc_gasoline:     {base: gasoline, add: 0,     assumed: false}
-    alkylate:         {base: gasoline, add: 0,     assumed: false}
-    hc_light_naphtha: {base: gasoline, add: 0,     assumed: false}
-    wild_naphtha:     {base: gasoline, add: -20,   assumed: true}   # naphtha = gasoline - spread
-    jet_kht:          {base: jet,      add: 0,     assumed: false}
-    jet_hc:           {base: jet,      add: 0,     assumed: false}
-    ulsd_dht:         {base: ulsd,     add: 0,     assumed: false}
-    ulsd_hc:          {base: ulsd,     add: 0,     assumed: false}
-    uco:              {base: ulsd,     add: -20,   assumed: true}   # LSFO = ULSD - diff
-    slurry:           {base: brent,    add: -12,   assumed: true}   # HSFO = Brent + crack (negative)
-    petcoke:          {usd_t: 80,                  assumed: true}
-    fcc_coke:         {usd_t: 0,                   assumed: true}   # burned in the regenerator
+    lpg:              {price: LPG}
+    isomerate:        {price: GASOLINE, aki: 82.1}
+    reformate_96:     {price: GASOLINE, aki: 90.8}     # by reformer_ron of the mode
+    reformate_100:    {price: GASOLINE, aki: 94.1}
+    fcc_gasoline:     {price: GASOLINE, aki: 85.9}
+    alkylate:         {price: GASOLINE, aki: 93.8}
+    hc_light_naphtha: {price: GASOLINE, aki: 82.6}
+    jet_kht:          {price: JET}
+    jet_hc:           {price: JET}
+    ulsd_dht:         {price: ULSD}
+    ulsd_hc:          {price: ULSD}
+    uco:              {price: VGO}
+    slurry_ls:        {price: LSFO}                    # by sulphur, see pick
+    slurry_hs:        {price: HSFO}
+    petcoke:          {price: PETCOKE}
+    fcc_coke:         {usd_t: 0}                       # burned in the regenerator
+    h2s:              {usd_t: 0}                       # sulphur taken out, no value
     # --- utilities (same price for producer and consumer) ---
-    hydrogen:         {hh_mmbtu_per_t: 160,  add_usd_t: 300, assumed: true}  # SMR: ~160 MMBtu gas per t H2
-    fuel_gas:         {hh_mmbtu_per_t: 45.5, add_usd_t: 0,   assumed: true}  # 48 GJ/t / 1.055 GJ/MMBtu
-    # --- intermediates: transfer prices (spreads from the design doc deck) ---
-    lsr:              {base: gasoline, add: -22,   assumed: true}
-    hsr:              {base: gasoline, add: -20,   assumed: true}
-    treated_naphtha:  {base: gasoline, add: -18,   assumed: true}
-    coker_naphtha:    {base: gasoline, add: -26,   assumed: true}
-    hc_heavy_naphtha: {base: gasoline, add: -19,   assumed: true}
-    kero:             {base: jet,      add: -7,    assumed: true}
-    sr_gasoil:        {base: ulsd,     add: -10,   assumed: true}
-    lco:              {base: ulsd,     add: -26,   assumed: true}
-    ar:               {base: wti,      add: -9,    assumed: true}
-    vgo:              {base: wti,      add: 5,     assumed: true}
-    vr:               {base: wti,      add: -24,   assumed: true}
-    coker_gasoil:     {base: wti,      add: -4,    assumed: true}
-    fcc_c4:           {base: propane,  add: 10,    assumed: true}
-    # --- prices for streams SOLD unprocessed (simple configs); see `sales` below ---
-    naphtha:          {base: gasoline, add: -20,   assumed: true}   # petchem/blending naphtha
-    raw_kero:         {base: jet,      add: -3,    assumed: true}   # untreated kero (merox only)
-    hs_gasoil:        {base: ulsd,     add: -8,    assumed: true}   # high-sulphur gasoil
-    lsfo:             {base: ulsd,     add: -20,   assumed: true}   # low-sulphur fuel oil (< max_s)
-    hsfo:             {base: brent,    add: -12,   assumed: true}   # high-sulphur fuel oil
-    vr_fuel_ls:       {base: ulsd,     add: -35,   assumed: true}   # vacuum residue sold as fuel: LSFO - 15 (viscosity, cutter stock)
-    vr_fuel_hs:       {base: brent,    add: -27,   assumed: true}   # vacuum residue sold as fuel: HSFO - 15 (viscosity, cutter, S > 3.5%)
+    hydrogen:         {hh_mmbtu_per_t: 180,  add_usd_t: 300}   # EIA AEO 2026: 0.18 MMBtu gas per kg
+    fuel_gas:         {hh_mmbtu_per_t: 45.5, add_usd_t: 0}     # 48 GJ/t / 1.055 GJ/MMBtu
+    # --- intermediates ---
+    lsr:              {price: LSR}
+    hsr:              {price: NAPHTHA}
+    treated_naphtha:  {price: NAPHTHA}
+    coker_naphtha:    {price: NAPHTHA}
+    hc_heavy_naphtha: {price: NAPHTHA}
+    wild_naphtha:     {price: NAPHTHA}
+    kero:             {price: KERO}
+    sr_gasoil:        {price: GASOIL}
+    lco:              {price: LCO}
+    vgo:              {price: VGO}
+    coker_gasoil:     {price: COKER_GASOIL}
+    fcc_c4:           {price: FCC_C4}
+    ar_ls:            {price: AR_LS}                   # by sulphur, see pick
+    ar_hs:            {price: AR_HS}
+    vr_ls:            {price: VR_LS}
+    vr_hs:            {price: VR_HS}
+    # --- not a stream: RIN cost per bbl of gasoline and ULSD ---
+    rin_cost:         {price: RIN}
 
-  # When an intermediate leaves the refinery unprocessed (e.g. atm residue in a
-  # hydroskimmer), it is sold at a market-type price, not at its transfer price.
-  # by_sulphur: picks low/high by the stream's S wt% (from the assay cut_props).
-  sales:
-    lsr:       {price: naphtha}
-    hsr:       {price: naphtha}
-    kero:      {price: raw_kero}
-    sr_gasoil: {price: hs_gasoil}
-    ar:        {by_sulphur: {max_s: 0.5, low: lsfo, high: hsfo}}
-    vr:        {by_sulphur: {max_s: 0.5, low: vr_fuel_ls, high: vr_fuel_hs}}
-    vgo:       {by_sulphur: {max_s: 0.5, low: lsfo, high: hsfo}}
+  # Streams with two prices: _ls below max_s, _hs above, judged on the sulphur of an assay stream.
+  pick:
+    max_s: 0.5                       # wt %
+    by_sulphur: {ar: ar, vr: vr, slurry: vgo}   # slurry sulphur is not in the assay
+
+  # Sold in the US with a RIN obligation: the RIN cost is taken off in net_after_rin_usd_bbl.
+  rin_streams: [isomerate, reformate, fcc_gasoline, alkylate, hc_light_naphtha, ulsd_dht, ulsd_hc]
 
 # ---------------------------------------------------------------------------
 # Margin model: physical side (static per config x mode x crude).
@@ -406,17 +405,37 @@ margin_model:
       gas:     [7.8, 0.144]          # C4- gas
       naphtha: [11.29, 0.343]        # gasoil = 100 - coke - gas - naphtha
       gas_split: {fuel_gas: 0.6, lpg: 0.4}
-    REF:                             # ASSUMPTION, to calibrate: linear shift vs N+2A at constant RON
+    REF:                             # REFINERY_HYP.md 2.1. RON comes from the mode (reformer_ron)
       feed_stream: hsr               # SR heavy naphtha quality stands for the whole reformer feed
-      prop: n2a
-      n2a_ref: 68.3                  # N+2A at which the mode's REF yields apply (WTI Light)
-      reformate_slope: 0.25          # wt% reformate per N+2A point
-      h2_slope: 0.04                 # wt% H2 per N+2A point
+      reformate_vol: [142.7914, -0.77033, 0.219122]   # vol % = a + b x RON + c x N+2A (vol %), Fahim table 5.3
+      reformate_density: 0.795
+      n2a_ref: 68.3                  # N+2A (wt %) at which the mode's H2 yield applies (WTI Light)
+      h2_slope: 0.04                 # wt% H2 per N+2A point (old rule, the book formula is not verified)
+    FCC:                             # REFINERY_HYP.md 2.1
+      feed_stream: vgo
+      k_boiling_c: {370-450: 410, 450-500: 475, 500-550: 525}   # middle of each VGO cut, C (same in every mode)
+      k_ref: 12.46                   # K of the WTI Light VGO: at this K the mode yields apply
+      conversion_slope: 17.3         # points of conversion per unit of K, Processes 2026, 14(1), 110
+
+  # Hydrotreaters and hydrocracker (REFINERY_HYP.md 2.1): products = 100 + H2 - H2S.
+  # H2 rule per feed stream (all = every feed), wt % of feed:
+  #   wt  : [intercept, slope on S %] ; add_mode_h2: true -> added to the h2_wt of the mode
+  #   scf : [intercept, slope on S %, slope on % of sulphur removed], scf/bbl (Maples, CBEN409)
+  sulphur:
+    h2s_per_s: 1.063                 # 34.08 / 32.06
+    same_as: {lco: vgo, coker_gasoil: vgo}   # not in the assay: use the sulphur of the VGO
+    units:
+      KHT: {all: {wt: [0.15, 0.0]}}
+      DHT:
+        sr_gasoil: {scf: [-659, 110.7, 10.2], product_ppm: 15}
+        lco:       {wt: [1.3, 0.0]}  # mostly aromatics
+      HC:  {all: {wt: [0.0, 0.19], add_mode_h2: true}}   # 3 H2 per S atom = 0.19 wt % per 1 % S
 
   # Mode = cut points + unit yields (wt% of the unit's hydrocarbon feed, excl. H2).
   # Outputs of a unit must sum to 100 + h2_wt.
   modes:
     normal:
+      reformer_ron: 96
       # A cut item is a name or {cut: fraction}; every cut must be used exactly 100%.
       # e.g. sr_gasoil: [250-300, 300-350, 350-370, {370-450: 0.25}] -> end point ~390 C
       cdu_cuts:                     # CDU yields = assay mass of these cuts
@@ -432,6 +451,9 @@ margin_model:
       vdu_fuel_gas_wt: 0.5
       yields:
         # Generic literature-typical yields (design doc vectors), except COKER.
+        # Then corrected by `correlations` (COKER, REF, FCC) and `sulphur` (KHT, DHT, HC) below the configs:
+        # of REF only the hydrogen and the lpg / fuel gas ratio are used; the h2_wt of KHT and DHT are
+        # only used by intermediates.py (treating cost).
         NHT:  {h2_wt: 0.30, out: {treated_naphtha: 99.0, fuel_gas: 1.3}}
         ISOM: {h2_wt: 0.0,  out: {isomerate: 97.0, lpg: 2.0, fuel_gas: 1.0}}
         REF:  {h2_wt: 0.0,  out: {reformate: 84.0, hydrogen: 3.0, lpg: 6.0, fuel_gas: 7.0}}
@@ -450,6 +472,7 @@ margin_model:
     # (listed streams replace normal's) and the yields of FCC, HC, REF.
     max_gasoline:
       inherits: normal
+      reformer_ron: 100
       cdu_cuts:                      # heavy naphtha end 150 -> ~175 C; diesel end 370 -> 350 C (more FCC feed)
         hsr:       [65-100, 100-150, {150-200: 0.5}]
         kero:      [{150-200: 0.5}, 200-250]

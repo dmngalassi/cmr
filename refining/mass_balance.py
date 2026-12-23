@@ -2,9 +2,17 @@
 
 Mental model: each unit is a closed mass balance on its feed (t in + H2 = t out).
 CDU and VDU yields come from the crude assay and the mode's cut points (fractional
-cuts allowed). Other units: mode yields -> crude correlations (COKER from VR CCR,
-REF from naphtha N+2A) -> optional manual overrides in the assay block. Volumes are derived at the end (bbl = t / density / 0.158987),
-so liquid volume is NOT conserved (that is the processing gain).
+cuts allowed). Other units start from the mode yields, then (REFINERY_HYP.md 2.1):
+  - crude correlations: COKER from VR CCR, REF from naphtha N+2A and the RON of the mode,
+    FCC from the K factor of the VGO;
+  - sulphur rules (KHT, DHT, HC): H2 consumed and H2S made depend on the sulphur of the feed,
+    so they are applied while walking the graph, when the feed mix is known;
+  - manual overrides in the assay block replace all of the above for that unit.
+Volumes are derived at the end (bbl = t / density / 0.158987), so liquid volume is NOT
+conserved (that is the processing gain).
+
+Example, HC on Cold Lake VGO (3.49 % S), per 100 t of feed, normal mode:
+    H2 in 2.5 + 0.19 x 3.49 = 3.16 | H2S out 1.063 x 3.49 = 3.71 | products 100 + 3.16 - 3.71 = 99.5
 
 Basis: `margin_model.basis_t` tonnes of crude (100 t). Prices are not used here.
 
@@ -27,6 +35,8 @@ from utils.savers import save_formatted_parquet
 M3_PER_BBL = 0.158987
 BALANCE_COLUMNS = ["unit", "stream", "direction", "wt_pct_feed", "t", "bbl", "density"]
 TOL = 1e-6
+PNA_DENSITY = {"p": 0.700, "n": 0.775, "a": 0.870}   # typical, to turn N+2A from wt % into vol %
+KG_PER_SCF_H2 = 0.00241
 MIN_PROP_COVERAGE = 0.7   # a stream property is used if cuts carrying it are >= 70% of its mass
 
 
@@ -109,7 +119,8 @@ def _stream_props(assay: dict, masses: dict, stream_cuts: dict) -> dict[str, dic
     """Mass-weighted cut properties per stream, e.g. {"vr": {"ccr": 2.4}, "hsr": {"n2a": 68}}.
     Uses the cuts that carry the property if they cover >= 70% of the stream mass
     (e.g. max-gasoline naphtha includes half of 150-200, which has no PNA).
-    N+2A is built from n and a when both are given."""
+    N+2A is built from n and a when both are given: n2a in wt %, n2a_vol in volume % (typical
+    densities of PNA_DENSITY), pna_density = density of the cuts that carry n and a."""
     cut_props = assay.get("cut_props", {})
     out = {}
     for stream, cut_list in stream_cuts.items():
@@ -124,6 +135,11 @@ def _stream_props(assay: dict, masses: dict, stream_cuts: dict) -> dict[str, dic
                 props[name] = sum(masses[c][0] * f * cut_props[c][name] for c, f in have) / w
         if "n" in props and "a" in props:
             props["n2a"] = props["n"] + 2 * props["a"]
+            vol = {"n": props["n"] / PNA_DENSITY["n"], "a": props["a"] / PNA_DENSITY["a"],
+                   "p": (100 - props["n"] - props["a"]) / PNA_DENSITY["p"]}
+            props["n2a_vol"] = 100 * (vol["n"] + 2 * vol["a"]) / sum(vol.values())
+            pna = [item for item in cut_list if "n" in cut_props.get(_parse_cuts([item])[0][0], {})]
+            props["pna_density"] = _blend(masses, pna)[1]
         out[stream] = props
     return out
 
@@ -163,9 +179,10 @@ def assay_yields(assay: dict, mode_cfg: dict) -> tuple[dict, dict, dict, dict]:
 # ----------------------------------------------------------------------------
 # crude effect: correlations on assay properties
 # ----------------------------------------------------------------------------
-def _coker_from_ccr(base: dict, corr: dict, ccr: float) -> dict:
+def _coker_yields(base: dict, corr: dict, props: dict, mode_cfg: dict) -> dict:
     """Gary & Handwerk delayed coker: coke = 1.6 CCR, C4- gas = 7.8 + 0.144 CCR,
     naphtha = 11.29 + 0.343 CCR, gasoil = rest. Coefficients in yaml."""
+    ccr = props["ccr"]
     coke = corr["coke"][0] + corr["coke"][1] * ccr
     gas = corr["gas"][0] + corr["gas"][1] * ccr
     naphtha = corr["naphtha"][0] + corr["naphtha"][1] * ccr
@@ -180,47 +197,119 @@ def _coker_from_ccr(base: dict, corr: dict, ccr: float) -> dict:
     return {"h2_wt": base.get("h2_wt", 0.0), "out": out}
 
 
-def _reformer_from_n2a(base: dict, corr: dict, n2a: float) -> dict:
-    """Shift the mode's reformer yields by feed N+2A vs the reference.
-    reformate and H2 move linearly; LPG + fuel gas absorb the rest at the base ratio."""
-    out = dict(base["out"])
-    d = n2a - corr["n2a_ref"]
-    out["reformate"] = base["out"]["reformate"] + corr["reformate_slope"] * d
-    out["hydrogen"] = max(base["out"]["hydrogen"] + corr["h2_slope"] * d, 0.0)
+def _reformer_yields(base: dict, corr: dict, props: dict, mode_cfg: dict) -> dict:
+    """Reformate vol % = a + b x RON + c x N+2A (vol %), then to wt % with the densities.
+    H2 = mode H2 + h2_slope x (N+2A in wt % - reference). LPG + fuel gas = rest, at the base ratio.
+    WTI, RON 96: 142.79 - 0.770 x 96 + 0.219 x 63.9 = 82.8 vol % x 0.795 / 0.744 = 88.5 wt %."""
+    intercept, ron_slope, n2a_slope = corr["reformate_vol"]
+    vol = intercept + ron_slope * mode_cfg["reformer_ron"] + n2a_slope * props["n2a_vol"]
+    reformate = vol * corr["reformate_density"] / props["pna_density"]
+    hydrogen = max(base["out"]["hydrogen"] + corr["h2_slope"] * (props["n2a"] - corr["n2a_ref"]), 0.0)
     light = base["out"]["lpg"] + base["out"]["fuel_gas"]
-    rest = 100.0 + base.get("h2_wt", 0.0) - out["reformate"] - out["hydrogen"]
-    out["lpg"] = rest * base["out"]["lpg"] / light
-    out["fuel_gas"] = rest * base["out"]["fuel_gas"] / light
-    return {"h2_wt": base.get("h2_wt", 0.0), "out": out}
+    rest = 100.0 - reformate - hydrogen
+    out = {"reformate": reformate, "hydrogen": hydrogen,
+           "lpg": rest * base["out"]["lpg"] / light, "fuel_gas": rest * base["out"]["fuel_gas"] / light}
+    return {"h2_wt": 0.0, "out": out}
 
 
-CORRELATIONS = {"COKER": _coker_from_ccr, "REF": _reformer_from_n2a}
+def _fcc_yields(base: dict, corr: dict, props: dict, mode_cfg: dict) -> dict:
+    """Conversion (100 - LCO - slurry) moves with the K factor of the VGO. Coke is fixed, the other
+    converted products and LCO + slurry change in proportion.
+    Mars, normal: 77 + 17.3 x (11.74 - 12.46) = 64.5 -> gasoline 52 x (64.5 - 5.5) / (77 - 5.5) = 42.9."""
+    out = base["out"]
+    heavy = [s for s in ("lco", "slurry") if s in out]
+    conversion = 100.0 - sum(out[s] for s in heavy)
+    new = conversion + corr["conversion_slope"] * (props["k"] - corr["k_ref"])
+    light_factor = (new - out["fcc_coke"]) / (conversion - out["fcc_coke"])
+    heavy_factor = (100.0 - new) / (100.0 - conversion)
+    factors = {s: heavy_factor if s in heavy else 1.0 if s == "fcc_coke" else light_factor for s in out}
+    return {"h2_wt": base.get("h2_wt", 0.0), "out": {s: w * factors[s] for s, w in out.items()}}
 
 
-def _apply_crude_effect(specs: dict, mm: dict, props: dict, crude: str) -> dict:
-    """mode base -> correlations (if the assay has the property) -> manual crude overrides."""
+def _k_factor(assay: dict, boiling_c: dict) -> float:
+    """Watson K = (boiling point in Rankine)^(1/3) / density of a group of cuts.
+    boiling_c: cut -> middle of the cut in C, weighted here by volume."""
+    cuts = assay["cuts"]
+    vol = sum(cuts[c][0] for c in boiling_c)
+    celsius = sum(cuts[c][0] * t for c, t in boiling_c.items()) / vol
+    density = sum(cuts[c][0] * cuts[c][1] for c in boiling_c) / vol
+    return ((celsius + 273.15) * 1.8) ** (1 / 3) / density
+
+
+# unit -> (function, properties it needs from the feed stream)
+CORRELATIONS = {
+    "COKER": (_coker_yields, ["ccr"]),
+    "REF": (_reformer_yields, ["n2a", "n2a_vol", "pna_density"]),
+    "FCC": (_fcc_yields, ["k"]),
+}
+
+
+def _apply_crude_effect(specs: dict, mm: dict, props: dict, crude: str, mode_cfg: dict) -> dict:
+    """mode base -> correlations (if the assay has the properties) -> manual crude overrides."""
     for unit, corr in mm.get("correlations", {}).items():
         if unit not in specs:
             continue
-        value = props.get(corr["feed_stream"], {}).get(corr["prop"])
-        if value is None:
-            print(f"  WARNING {unit}: '{corr['prop']}' of '{corr['feed_stream']}' not in assay "
+        function, names = CORRELATIONS[unit]
+        feed_props = dict(props.get(corr["feed_stream"], {}))
+        if "k_boiling_c" in corr:
+            feed_props["k"] = _k_factor(mm["assays"][crude], corr["k_boiling_c"])
+        missing = [n for n in names if n not in feed_props]
+        if missing:
+            print(f"  WARNING {unit}: {missing} of '{corr['feed_stream']}' not in assay "
                   f"'{crude}', using mode yields.")
             continue
-        specs[unit] = CORRELATIONS[unit](specs[unit], corr, value)
-        print(f"  {unit}: yields from {corr['feed_stream']} {corr['prop']} = {value:.2f}")
+        specs[unit] = function(specs[unit], corr, feed_props, mode_cfg)
+        print(f"  {unit}: yields from {corr['feed_stream']} "
+              + ", ".join(f"{n} = {feed_props[n]:.2f}" for n in names))
 
     for unit, spec in mm["assays"][crude].get("yields", {}).items():
-        specs[unit] = spec
+        specs[unit] = {**spec, "manual": True}
         print(f"  {unit}: manual override for {crude}")
     return specs
 
 
 # ----------------------------------------------------------------------------
+# sulphur: H2 consumed and H2S made by the hydrotreaters and the hydrocracker
+# ----------------------------------------------------------------------------
+def _h2_consumption(rule: dict, s_wt: float, density: float) -> float:
+    """H2 in wt % of one feed stream. Two kinds of rule:
+    wt  : [intercept, slope on S %]
+    scf : [intercept, slope on S %, slope on % of sulphur removed], scf per bbl, down to product_ppm."""
+    if "wt" in rule:
+        return rule["wt"][0] + rule["wt"][1] * s_wt
+    removed = max(100.0 * (1 - rule["product_ppm"] / 1e4 / s_wt), 0.0)
+    scf_bbl = rule["scf"][0] + rule["scf"][1] * s_wt + rule["scf"][2] * removed
+    return max(100.0 * scf_bbl * KG_PER_SCF_H2 / (density * M3_PER_BBL * 1000), 0.0)
+
+
+def _apply_sulphur(unit: str, spec: dict, feed: dict, rules: dict, props: dict, densities: dict) -> dict:
+    """H2 by sulphur, then products = 100 + H2 - H2S, scaled in proportion. H2S is a stream with no value."""
+    unit_rules = rules["units"].get(unit)
+    if unit_rules is None or spec.get("manual"):
+        return spec
+    total = sum(feed.values())
+    h2 = h2s = 0.0
+    for stream, t in feed.items():
+        s_wt = props.get(rules["same_as"].get(stream, stream), {}).get("s")
+        if s_wt is None:
+            raise KeyError(f"{unit}: no sulphur for feed '{stream}' in the assay (see sulphur.same_as).")
+        rule = unit_rules.get(stream, unit_rules.get("all"))
+        if rule is None:
+            raise KeyError(f"{unit}: no H2 rule for feed '{stream}' in margin_model.sulphur.")
+        extra = spec["h2_wt"] if rule.get("add_mode_h2") else 0.0
+        h2 += t / total * (extra + _h2_consumption(rule, s_wt, densities[stream]))
+        h2s += t / total * rules["h2s_per_s"] * s_wt
+    scale = (100.0 + h2 - h2s) / sum(spec["out"].values())
+    print(f"  {unit}: H2 {h2:.2f}, H2S {h2s:.2f}, products {100 + h2 - h2s:.1f} wt% of feed")
+    return {"h2_wt": h2, "out": {**{s: w * scale for s, w in spec["out"].items()}, "h2s": h2s}}
+
+
+# ----------------------------------------------------------------------------
 # graph walk
 # ----------------------------------------------------------------------------
-def _unit_specs(mm: dict, config: str, mode: str, crude: str) -> tuple[dict, dict]:
-    """unit -> {"h2_wt": x, "out": {stream: wt%}} for the units of the config, plus densities."""
+def _unit_specs(mm: dict, config: str, mode: str, crude: str) -> tuple[dict, dict, dict]:
+    """unit -> {"h2_wt": x, "out": {stream: wt%}} for the units of the config,
+    plus densities and stream properties."""
     mode_cfg = resolve_mode(mm, mode)
     assay = mm["assays"][crude]
     cdu_out, vdu_out, assay_dens, props = assay_yields(assay, mode_cfg)
@@ -231,7 +320,7 @@ def _unit_specs(mm: dict, config: str, mode: str, crude: str) -> tuple[dict, dic
     missing = [u for u in units if u not in specs]
     if missing:
         raise KeyError(f"No yields in mode '{mode}' for units {missing}.")
-    specs = _apply_crude_effect({u: specs[u] for u in units}, mm, props, crude)
+    specs = _apply_crude_effect({u: specs[u] for u in units}, mm, props, crude, mode_cfg)
 
     for unit in units:
         spec = specs[unit]
@@ -249,7 +338,7 @@ def _unit_specs(mm: dict, config: str, mode: str, crude: str) -> tuple[dict, dic
     # One density per stream, so bbl and USD/t are consistent across units.
     densities = {**assay_dens, **mm.get("densities", {}), **assay.get("densities", {})}
     densities["crude"] = assay["crude_density"]
-    return specs, densities
+    return specs, densities, props
 
 
 def _process_order(specs: dict, routing: dict) -> list[str]:
@@ -281,7 +370,7 @@ def _process_order(specs: dict, routing: dict) -> list[str]:
 def build_unit_balance(cfg: dict, config: str, mode: str, crude: str) -> pd.DataFrame:
     """Walk the graph and return one row per (unit, stream, direction)."""
     mm = cfg["margin_model"]
-    specs, densities = _unit_specs(mm, config, mode, crude)
+    specs, densities, props = _unit_specs(mm, config, mode, crude)
     routing = mm["configs"][config]["routing"]
 
     for stream, dests in routing.items():
@@ -292,7 +381,6 @@ def build_unit_balance(cfg: dict, config: str, mode: str, crude: str) -> pd.Data
     produced = defaultdict(float, {"crude": float(mm["basis_t"])})
     rows = []
     for unit in _process_order(specs, routing):
-        spec = specs[unit]
         feed = {
             s: produced[s] * dests[unit]
             for s, dests in routing.items()
@@ -302,6 +390,7 @@ def build_unit_balance(cfg: dict, config: str, mode: str, crude: str) -> pd.Data
         if feed_t <= 0:
             print(f"  WARNING {unit}: no feed, skipped.")
             continue
+        spec = _apply_sulphur(unit, specs[unit], feed, mm["sulphur"], props, densities)
 
         h2_in = feed_t * spec.get("h2_wt", 0.0) / 100.0
         inputs = dict(feed, **({"hydrogen": h2_in} if h2_in > 0 else {}))
