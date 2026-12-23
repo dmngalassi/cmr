@@ -74,6 +74,53 @@ final_products:
     PETCOKE: {usd_t: 80,                        assumed: true}    # no market quote
 
 # ---------------------------------------------------------------------------
+# RIN cost of US gasoline and diesel (refining/rin_cost.py, REFINERY_HYP.md 1.3).
+# percent: EPA standards by year, 40 CFR 80.1405, % of the gallons sold.
+#   https://www.law.cornell.edu/cfr/text/40/80.1405
+#   Typed by hand: add a row for each new year and recheck, EPA sometimes revises past years.
+# total of 2022 and 2023 includes the 0.14 supplemental standard.
+# ---------------------------------------------------------------------------
+rin_cost:
+  average_days: 5               # trailing average of the daily RIN prices
+  percent:
+    2017: {cellulosic: 0.173, bbd: 1.67, advanced: 2.38, total: 10.70}
+    2018: {cellulosic: 0.159, bbd: 1.74, advanced: 2.37, total: 10.67}
+    2019: {cellulosic: 0.230, bbd: 1.73, advanced: 2.71, total: 10.97}
+    2020: {cellulosic: 0.32,  bbd: 2.30, advanced: 2.93, total: 10.82}
+    2021: {cellulosic: 0.33,  bbd: 2.16, advanced: 3.00, total: 11.19}
+    2022: {cellulosic: 0.35,  bbd: 2.33, advanced: 3.16, total: 11.73}
+    2023: {cellulosic: 0.48,  bbd: 2.58, advanced: 3.39, total: 12.10}
+    2024: {cellulosic: 0.59,  bbd: 2.82, advanced: 3.79, total: 12.50}
+    2025: {cellulosic: 0.71,  bbd: 3.15, advanced: 4.31, total: 13.13}
+    2026: {cellulosic: 0.79,  bbd: 5.24, advanced: 6.42, total: 15.50}
+    2027: {cellulosic: 0.84,  bbd: 5.37, advanced: 6.61, total: 15.78}
+
+# ---------------------------------------------------------------------------
+# Intermediate prices (refining/intermediates.py, REFINERY_HYP.md 1.3), month of CL M1.
+#   swap      : ticker, read at the CL month (USD/bbl, or USD/t when quoted in USD/t)
+#   mix       : {final product or stream above: weight}, USD/bbl
+#   minus_rin : take the RIN cost off (the starting price is US gasoline or ULSD)
+#   treat     : take off hydrogen + energy + chemicals of this unit, t -> bbl with density
+#   cutter    : share of gasoil needed to thin the stream into fuel oil
+# LS / HS = below / above 0.5 % sulphur. Not used by price_deck yet.
+# ---------------------------------------------------------------------------
+intermediates:
+  source: historical            # data/prices/historical (Barchart, frozen at 18-12-2026)
+  streams:                      # order matters: a mix can only use streams above it
+    LSR:          {swap: C5_MB,   assumed: false}    # light naphtha = Mont Belvieu natural gasoline
+    NAPHTHA:      {swap: NAP_NWE, assumed: true}     # all other naphthas, no freight, USD/t
+    FCC_C4:       {swap: IC4_MB,  assumed: true}
+    KERO:         {mix: {JET: 1.0}, treat: {unit: KHT, density: 0.800}, assumed: true}
+    GASOIL:       {mix: {ULSD: 1.0}, minus_rin: true, treat: {unit: DHT, density: 0.845}, assumed: true}
+    LCO:          {mix: {GASOIL: 1.0}, assumed: true}
+    VGO:          {mix: {GASOLINE: 0.7, ULSD: 0.3}, minus_rin: true, assumed: true}
+    COKER_GASOIL: {mix: {VGO: 1.0}, treat: {unit: DHT, density: 0.930}, assumed: true}
+    VR_LS:        {mix: {LSFO: 1.0}, cutter: {stream: GASOIL, share: 0.10}, assumed: true}
+    VR_HS:        {mix: {HSFO: 1.0}, cutter: {stream: GASOIL, share: 0.25}, assumed: true}
+    AR_LS:        {mix: {VGO: 0.79, VR_LS: 0.21}, assumed: true}    # split of the WTI Light assay
+    AR_HS:        {mix: {HSFO: 1.0}, assumed: true}
+
+# ---------------------------------------------------------------------------
 # Price deck: every priced stream, built from the EIA spot series.
 # Three ways to price a stream:
 #   base + mult + add   -> USD/bbl  = series_usd_bbl * mult + add

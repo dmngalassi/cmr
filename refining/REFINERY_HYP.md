@@ -82,6 +82,7 @@ Script: `refining/final_products.py`. Parameters: `final_products` in `config/re
 - The jet - ULSD gap in the model is always the EIA spot regrade of the day.
 - When a futures contract is squeezed just before it expires, the shape is distorted (HO, end of April 2022).
 - The gasoline price can jump when the bridge starts, because it stops following the spot. Largest case: +16.8 on 23-02-2026, after the Gulf spot had fallen about 12 below RB M1.
+- GASOLINE and ULSD include the US RIN cost (see 1.3). GASOLINE is the finished 87 octane grade, worth a bit more than the CBOB most US refiners sell.
 
 **Data**
 - Source: `data/eia/spot/raw.parquet` and `data/prices/historical`, daily, from 10-01-2017 to 18-12-2026.
@@ -89,6 +90,65 @@ Script: `refining/final_products.py`. Parameters: `final_products` in `config/re
 - Missing swap: last value of the same contract month. All these rows are marked `filled`.
 
 ### 1.3 Intermediates
+
+For the contract month of CL M1, like crudes and final products. USD/bbl, except NAPHTHA in USD/t.
+Scripts: `refining/rin_cost.py`, then `refining/intermediates.py`. Parameters: `rin_cost` and `intermediates` in `config/refining.yaml`.
+
+**Rule:** a market price when there is one. If not, work back from the product the stream becomes.
+
+| Stream | Formula | Changes the refinery margin? | Type |
+|---|---|---|---|
+| LSR (light naphtha) | C5_MB, Mont Belvieu natural gasoline | yes, sold by CDU only | market |
+| NAPHTHA (heavy, coker, treated, hydrocracker, wild) | NAP_NWE, no freight | yes, heavy sold by CDU only, wild sold | assumed |
+| KERO (untreated) | JET - treating cost | yes, sold by CDU only | assumed |
+| GASOIL (high sulphur) | ULSD - RIN cost - treating cost | yes, sold by CDU only | assumed |
+| AR_LS (atm residue, S below 0.5 %: WTI) | 0.79 x VGO + 0.21 x VR_LS | yes, sold by CDU only and hydroskimming | assumed |
+| AR_HS (atm residue, S above 0.5 %: Mars, Cold Lake) | HSFO | yes, same | assumed |
+| VR_LS (vacuum residue, WTI) | (LSFO - 0.10 x GASOIL) / 0.90 | yes, sold by complex | assumed |
+| VR_HS (vacuum residue, Mars, Cold Lake) | (HSFO - 0.25 x GASOIL) / 0.75 | yes, sold by complex | assumed |
+| VGO | 0.70 x GASOLINE + 0.30 x ULSD - RIN cost | no | assumed |
+| COKER_GASOIL | VGO - treating cost | no | assumed |
+| LCO | GASOIL | no | assumed |
+| FCC_C4 | IC4_MB, Mont Belvieu isobutane | no | assumed |
+
+Streams marked "no" are always processed in the current configurations: their price only splits the margin between units. Hydrogen and fuel gas keep their Henry Hub formulas.
+
+**RIN cost**
+- Whoever makes gasoline or diesel for the US must hand in RINs. The cost is inside the US price of gasoline and ULSD (futures, swaps and EIA spot), so the refinery receives it and pays it out again.
+- **Cost per gallon** = cellulosic % x D3 + BBD % x D4 + (advanced - BBD - cellulosic) % x min(D4, D5) + (total - advanced) % x D6. Prices: EPA trades, 5-day average. Percentages: EPA, 40 CFR 80.1405.
+- **Selling gasoline or ULSD:** keep the full price, take the RIN off later in the margin (net margin after RIN).
+- **Pricing another stream from gasoline or ULSD:** take the RIN off the price.
+- Jet, naphtha, LPG and fuel oil have no RIN obligation.
+- **Size:** 1.2 USD/bbl in 2019, 7.8 in 2023, 11.6 in 2026.
+- **Blending is not modelled:** the refinery buys all its RINs. A refiner with blending racks is between the margin before and after RIN. Exports pay no RIN but sell at a lower price, so they are ignored.
+
+**Treating cost**
+- Hydrogen + energy + chemicals of the hydrotreater (KHT for kero, DHT for gasoil), from `margin_model`. It depends only on Henry Hub and fixed numbers, never on product prices, so there is no loop.
+- About 0.4 USD/bbl for kero and 1.5 for gasoil. No fixed cost and no profit for the buyer, so it is a minimum discount.
+
+**Checks against published Gulf prices** (USD/bbl, Argus 14-02-2025 unless noted)
+
+| | Ours | Published |
+|---|---|---|
+| RIN cost | 4.6 | 5.3 |
+| GASOIL | 91.1 | 92.4 (heating oil) to 94.0 (1,200 ppm diesel) |
+| LCO | 91.1 | 91.5 (2 % S) to 93.6 (0.5 % S) |
+| VGO | 87.4 | 89.7 |
+| AR_LS | 83.9 | about 85 to 87 (Brent + 10 to 12) |
+| RIN cost, 10-06-2021 | 7.1 | 9.8 (Platts) |
+
+**Limits**
+- **RIN cost is on the low side**, mostly when RINs move fast: EPA trade prices follow the market with a delay (June 2021: D6 at 1.48 against a market near 1.97). It also uses the final percentages of each year, which for 2020 to 2022 were set after the fact.
+- **NAPHTHA:** NWE is not the Gulf. On four dates in 2021 to 2025 NWE was on average 21 USD/t above Gulf heavy naphtha, with single days from -12 to +77. No freight correction: TC14 rates and flat rates are not in the data.
+- **LSR:** three published Gulf quotes were within 1.3 USD/bbl of natural gasoline.
+- **VGO and AR_LS are too high in very tight markets:** about 10 to 12 for VGO in April 2026, compared with Argus.
+- **AR_HS:** too high for Cold Lake, whose residue is heavier and more sulphurous than HSFO.
+- **VR:** the 10 % and 25 % of gasoil needed to thin it are assumptions. To be replaced with viscosity from the assays.
+- **FCC_C4:** butylenes are usually worth more than isobutane.
+
+**Data**
+- Daily, 10-01-2017 to 18-12-2026. The last EPA RIN price is 27-11-2026; later days keep the last RIN cost.
+- Rows using a forward filled input are marked `filled`.
 
 ## 2. Correlations and yields
 
