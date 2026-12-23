@@ -16,7 +16,8 @@ Example, 14-02-2025: GASOLINE 89.60, octane value 2.22
 
 Input : data/refining/{crude_prices,final_products,intermediates,rin_cost,octane_value}.parquet
         data/eia/spot/raw.parquet (Henry Hub)
-Output: data/refining/price_deck.parquet (derived, rewritten each run)
+Output: data/refining/price_deck.parquet and data/refining/roll/price_deck.parquet
+        (front and roll contract, see crude_prices.py; derived, rewritten each run)
 
 Run from the repo root, after the five price scripts:  python -m refining.price_deck
 """
@@ -25,32 +26,31 @@ from __future__ import annotations
 
 import pandas as pd
 
-from refining.crude_prices import DATE_FMT, UOM
+from refining.crude_prices import CONTRACTS, DATE_FMT, UOM, price_folder
 from refining.intermediates import _load_henry_hub
 from refining.mass_balance import load_refining_cfg
-from utils.paths import get_data_root
 from utils.savers import save_formatted_parquet
 
 
-DECK_COLUMNS = ["valuedate", "asof", "stream", "usd_bbl", "usd_t", "assumed", "filled"]
+DECK_COLUMNS = ["valuedate", "asof", "matkey", "stream", "usd_bbl", "usd_t", "assumed", "filled"]
 # table -> column with the name of the price
 PRICE_TABLES = {"crude_prices": "crude", "final_products": "product", "intermediates": "stream"}
 # Every priced item inside this module: date index, columns value, asof (datetime), assumed, filled.
 
 
-def _load(table: str) -> pd.DataFrame:
-    df = pd.read_parquet(get_data_root() / "refining" / f"{table}.parquet")
+def _load(table: str, contract: str = "front") -> pd.DataFrame:
+    df = pd.read_parquet(price_folder(contract) / f"{table}.parquet")
     df["date"] = pd.to_datetime(df["valuedate"], format=DATE_FMT)
     df["asof"] = pd.to_datetime(df["asof"], format=DATE_FMT)
     return df
 
 
-def _load_prices() -> dict[str, tuple[pd.DataFrame, str]]:
-    """name -> (priced item, uom) of every crude, product and intermediate.
+def _load_prices(contract: str) -> tuple[dict[str, tuple[pd.DataFrame, str]], pd.Series]:
+    """name -> (priced item, uom) of every crude, product and intermediate, and matkey by date.
     Stops if two tables use a different contract month on the same day."""
     items, months = {}, []
     for table, key in PRICE_TABLES.items():
-        df = _load(table)
+        df = _load(table, contract)
         months.append(df[["date", "matkey"]].drop_duplicates())
         for name, rows in df.groupby(key):
             if name in items:
@@ -61,7 +61,7 @@ def _load_prices() -> dict[str, tuple[pd.DataFrame, str]]:
     if months["date"].duplicated().any():
         day = months.loc[months["date"].duplicated(), "date"].min()
         raise ValueError(f"The price tables have different contract months on {day:{DATE_FMT}}. Run them all again.")
-    return items
+    return items, months.set_index("date")["matkey"]
 
 
 def _stream_price(name: str, spec: dict, prices: dict, octane: pd.DataFrame, gas: pd.DataFrame,
@@ -91,10 +91,10 @@ def _stream_price(name: str, spec: dict, prices: dict, octane: pd.DataFrame, gas
     raise ValueError(f"{name}: price spec needs one of price / usd_t / hh_mmbtu_per_t.")
 
 
-def build_price_deck(cfg: dict) -> pd.DataFrame:
+def build_price_deck(cfg: dict, contract: str = "front") -> pd.DataFrame:
     """Full refining config -> long table, newest date first."""
     block = cfg["price_deck"]
-    prices = _load_prices()
+    prices, matkey = _load_prices(contract)
     rin, octane = (_load(t).set_index("date").sort_index() for t in ("rin_cost", "octane_value"))
     prices["RIN"] = (rin.assign(assumed=False)[["value", "asof", "assumed", "filled"]], UOM)
     dates = pd.DatetimeIndex(prices["GASOLINE"][0].index, name="date")
@@ -110,6 +110,7 @@ def build_price_deck(cfg: dict) -> pd.DataFrame:
         frames.append(item.rename(columns={"value": column}).assign(**{other: float("nan")}, stream=name).reset_index())
 
     deck = pd.concat(frames, ignore_index=True).sort_values(["date", "stream"], ascending=[False, True])
+    deck["matkey"] = deck["date"].map(matkey)
     deck["valuedate"] = deck["date"].dt.strftime(DATE_FMT)
     deck["asof"] = deck["asof"].dt.strftime(DATE_FMT)
     deck[["usd_bbl", "usd_t"]] = deck[["usd_bbl", "usd_t"]].round(4)
@@ -119,13 +120,15 @@ def build_price_deck(cfg: dict) -> pd.DataFrame:
 
 
 def run_price_deck() -> pd.DataFrame:
-    """Price tables of the refinery model -> data/refining/price_deck.parquet"""
-    print("Price deck")
-    deck = build_price_deck(load_refining_cfg())
-    path = get_data_root() / "refining" / "price_deck.parquet"
-    save_formatted_parquet(deck, path, DECK_COLUMNS)
-    print(f"  {len(deck):,} rows ({deck['stream'].nunique()} streams) -> {path}")
-    return deck
+    """Price tables of the refinery model -> price_deck.parquet, front and roll. Returns front."""
+    tables = {}
+    for contract in CONTRACTS:
+        print(f"Price deck, {contract} contract")
+        deck = tables[contract] = build_price_deck(load_refining_cfg(), contract)
+        path = price_folder(contract) / "price_deck.parquet"
+        save_formatted_parquet(deck, path, DECK_COLUMNS)
+        print(f"  {len(deck):,} rows ({deck['stream'].nunique()} streams) -> {path}")
+    return tables["front"]
 
 
 if __name__ == "__main__":

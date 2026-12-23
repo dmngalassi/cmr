@@ -363,3 +363,30 @@ Super complex, normal mode, average 2025, USD/bbl. Test with one pump price per 
 
 - **Check:** Valero, US Gulf Coast, January to September 2025: refining margin 11.24 - operating expenses 4.50 = 6.7 USD/bbl before depreciation. Ours after RIN in the same months: WTI 10.0, Mars 6.8, Cold Lake 7.3. Valero runs a mix of crudes, with stops and real blending limits, so a model a bit above is expected.
 - **Limit, 20-04-2020:** WTI was negative that day, so the margin (above 60 USD/bbl) has no meaning. Leave it out of averages.
+
+## 4. Roll-adjusted margin
+
+Coded on 23-12-2026 in `crude_prices.py` (contract month) and `margins.py` (adjustment). Columns in `refinery_margin.parquet`.
+
+**Why:** all prices are for the contract month of CL M1. When CL moves to the next month the margin jumps, even if no price moved. 23-03-2026, WTI super complex normal: the margin after RIN fell 17.1, but on the same contract it fell only 5.2.
+
+**Rule**
+- **One roll for everything:** crude, products and intermediates move to the next month on the same day, on the CL calendar. This also applies when the other contract is still trading: in mid March 2026 April ULSD was alive, but the refinery buys May crude, so it sells May ULSD. Mixing the two months would not be a margin.
+- **Roll day:** 3 weekdays before the CL last trade date, or the last trading day before it. It is the rule of `calculators/roll_adjust.py`, and gives the same contract as the CL `radj` file on all 2,502 days.
+- **Diffs:** always the diff of the same month as the CL contract. MEH April = CL April + HOU_CL April. CL was the first contract to expire in all 120 months from 2017 to 2026, so on the roll day both months have a price.
+- **Gap** = margin on the new month - margin on the old month, both on the roll day. It is added to all the days before. 17-03-2026: May 17.5 - April 26.7 = -9.2.
+- **Adjusted on the margin, not on each price:** the margin is a sum of prices, so the result is the same when all roll on the same day. The single `radj` files cannot be used: they exist only for CL, RB and HO, and RB and HO roll on other days.
+- **Cold Lake:** the monthly averages of its daily drivers always come from CL M1, so the roll changes only the contract.
+
+| Column | Meaning | Use it for |
+|---|---|---|
+| `net_after_rin_usd_bbl` | real margin, CL M1 month | level, averages, comparison with refiners |
+| `radj_chg_usd_bbl` | daily change, same contract on both days | signals, volatility, correlations |
+| `radj_usd_bbl` | sum of those changes, last value = margin on the rolled month | charts of the trend, z-score |
+| `roll_day` | True on the day of the roll | checks |
+| `matkey` | contract month of the real margin | checks |
+
+**Limits**
+- The level of `radj_usd_bbl` has no meaning: it falls to about -77 in the past for WTI, because the gaps add up. Never read it as a margin.
+- It removes the roll, not the noise of the inputs. The EIA spot can move a lot in one day: on 15-10-2026 gasoline fell 10.2 and jet 9.6, and the margin 10.5.
+- It does not solve the look-ahead: EIA, RIN and WCS figures are dated on the day they refer to, not on the day they were published (IMP-025).

@@ -33,7 +33,8 @@ Example, 12-02-2025 (matkey 032025, RB M1 = 032025, so 1 month, Mar -> Apr cross
 
 Input : data/eia/spot/raw.parquet
         data/prices/<source>/{CL,RB,ULSD_USGC,C3_MB,C4_MB,FO1_NYH,HSFO_USGC}/px/fixed/outright.parquet
-Output: data/refining/final_products.parquet (derived, rewritten each run)
+Output: data/refining/final_products.parquet and data/refining/roll/final_products.parquet
+        (front and roll contract, see crude_prices.py; derived, rewritten each run)
 
 Run from the repo root:  python -m refining.final_products
 """
@@ -42,7 +43,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from refining.crude_prices import DATE_FMT, UOM, _diff_same_month, _front_month
+from refining.crude_prices import CONTRACTS, DATE_FMT, UOM, _contract_month, _diff_same_month, price_folder
 from refining.mass_balance import load_refining_cfg
 from utils.paths import get_data_root, get_px_root
 from utils.savers import save_formatted_parquet
@@ -234,10 +235,10 @@ def _price_product(name: str, spec: dict, front: pd.DataFrame, source: str) -> p
     return out.assign(product=name, uom=uom, assumed=bool(spec["assumed"]))
 
 
-def build_final_products(cfg: dict) -> pd.DataFrame:
+def build_final_products(cfg: dict, contract: str = "front") -> pd.DataFrame:
     """final_products config block -> long table, newest date first."""
     source = cfg["source"]
-    front = _front_month(_load_curve(cfg["base"], source))
+    front = _contract_month(_load_curve(cfg["base"], source), cfg["base"], contract)
     front = front[front["date"] >= pd.Timestamp(cfg["start"])].reset_index(drop=True)
     frames = [_price_product(name, spec, front, source) for name, spec in cfg["products"].items()]
 
@@ -254,13 +255,15 @@ def build_final_products(cfg: dict) -> pd.DataFrame:
 
 
 def run_final_products() -> pd.DataFrame:
-    """EIA spot + futures shape, swaps, fixed prices -> data/refining/final_products.parquet"""
-    print("Final product prices")
-    prices = build_final_products(load_refining_cfg()["final_products"])
-    path = get_data_root() / "refining" / "final_products.parquet"
-    save_formatted_parquet(prices, path, PRODUCT_COLUMNS)
-    print(f"  {len(prices):,} rows ({prices['product'].nunique()} products) -> {path}")
-    return prices
+    """EIA spot + futures shape, swaps, fixed prices -> final_products.parquet, front and roll. Returns front."""
+    tables = {}
+    for contract in CONTRACTS:
+        print(f"Final product prices, {contract} contract")
+        prices = tables[contract] = build_final_products(load_refining_cfg()["final_products"], contract)
+        path = price_folder(contract) / "final_products.parquet"
+        save_formatted_parquet(prices, path, PRODUCT_COLUMNS)
+        print(f"  {len(prices):,} rows ({prices['product'].nunique()} products) -> {path}")
+    return tables["front"]
 
 
 if __name__ == "__main__":

@@ -23,18 +23,30 @@ Example, 18-12-2026 (matkey 012027): CL 81.25, HOU_CL 1.25, MARS_CL -3.32, HSFO 
     CLK_HARDISTY = 81.25 - 17.24 + 0.21 x (-15.60 + 19.41) + 0.47 x (-3.32 - 2.61) = 62.02
     CLK          = 62.02 + 8.80 = 70.82
 
+Two versions of every price table (crudes, products, intermediates, price deck):
+    front : contract month of CL M1, until CL expires. This is the price of the day.
+    roll  : same, but it moves to the next month 3 weekdays before CL expires, the rule of
+            calculators/roll_adjust.py. margins.py needs it for the roll-adjusted margin.
+Every other contract expires after CL, so both months are quoted on the roll day.
+
 Input : data/prices/<source>/{CL,HOU_CL,MARS_CL,HSFO_USGC}/px/fixed/outright.parquet
-        refining/extra_data/wcs_hardisty_monthly.csv
-Output: data/refining/crude_prices.parquet (derived, rewritten each run)
+        refining/extra_data/wcs_hardisty_monthly.csv, config/expiry_barchart.yaml
+Output: data/refining/crude_prices.parquet and data/refining/roll/crude_prices.parquet
+        (derived, rewritten each run)
 
 Run from the repo root:  python -m refining.crude_prices
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
 
+from calculators.roll_adjust import ROLL_BUSINESS_DAYS_BEFORE_LTD
 from refining.mass_balance import load_refining_cfg
+from utils.barchart_expiries import load_barchart_expiries
 from utils.paths import get_data_root, get_project_root, get_px_root
 from utils.savers import save_formatted_parquet
 
@@ -43,6 +55,13 @@ CRUDE_COLUMNS = ["valuedate", "asof", "crude", "matkey", "value", "uom", "assume
                  "low_confidence"]
 DATE_FMT = "%d-%m-%Y"
 UOM = "USD/bbl"
+CONTRACTS = ("front", "roll")
+
+
+def price_folder(contract: str) -> Path:
+    """Where the price tables of this version are saved."""
+    folders = {"front": get_data_root() / "refining", "roll": get_data_root() / "refining" / "roll"}
+    return folders[contract]
 
 
 def _load_outright(ticker: str, source: str) -> pd.DataFrame:
@@ -56,10 +75,27 @@ def _load_outright(ticker: str, source: str) -> pd.DataFrame:
     return df.dropna(subset=["value"])
 
 
-def _front_month(base: pd.DataFrame) -> pd.DataFrame:
-    """M1 of the base crude, one row per date. Its matkey is the contract month of that day."""
-    m1 = base.loc[base["mseries"] == 1, ["date", "asof", "matkey", "value"]]
-    return m1.sort_values("date").reset_index(drop=True)
+def _contract_month(base: pd.DataFrame, ticker: str, contract: str) -> pd.DataFrame:
+    """Base crude, one row per date: date, asof, matkey, value. Its matkey is the contract month
+    of that day: M1 (front), or M2 from 3 weekdays before M1 expires (roll)."""
+    m1, m2 = (base.loc[base["mseries"] == k, ["date", "asof", "matkey", "value"]]
+              .sort_values("date").reset_index(drop=True) for k in (1, 2))
+    if contract == "front":
+        return m1
+
+    expiry = m1["matkey"].map(load_barchart_expiries()[ticker])
+    if expiry.isna().any():
+        raise KeyError(f"{ticker}: no expiry date for {sorted(set(m1.loc[expiry.isna(), 'matkey']))}.")
+    scheduled = np.busday_offset(expiry.astype("datetime64[ns]").to_numpy().astype("datetime64[D]"),
+                                 -ROLL_BUSINESS_DAYS_BEFORE_LTD, roll="backward")
+    # roll day = that day, or the last trading day before it
+    dates = m1["date"].to_numpy()
+    position = np.searchsorted(dates, scheduled.astype("datetime64[ns]"), side="right") - 1
+    rolled = dates >= dates[np.clip(position, 0, None)]
+    later = m1[["date"]].merge(m2, on="date", how="left", validate="one_to_one")
+    if later.loc[rolled, "value"].isna().any():
+        raise ValueError(f"{ticker}: no M2 price on {later.loc[rolled & later['value'].isna(), 'date'].iloc[0]:{DATE_FMT}}.")
+    return m1.where(~pd.Series(rolled), later)
 
 
 def _diff_same_month(front: pd.DataFrame, diff: pd.DataFrame) -> pd.DataFrame:
@@ -95,10 +131,11 @@ def _daily_drivers(spec: dict, front: pd.DataFrame, source: str) -> pd.DataFrame
     return out
 
 
-def _price_wcs_proxy(name: str, spec: dict, front: pd.DataFrame, source: str) -> pd.DataFrame:
-    """Base + WCS discount + beta x (driver - driver average over the WCS month) + add."""
+def _price_wcs_proxy(name: str, spec: dict, front: pd.DataFrame, m1: pd.DataFrame, source: str) -> pd.DataFrame:
+    """Base + WCS discount + beta x (driver - driver average over the WCS month) + add.
+    The averages always come from CL M1 (m1), so front and roll share the same ones."""
     discount = _load_wcs_discount(spec["wcs_file"])
-    out = _daily_drivers(spec, front, source).dropna(subset=list(spec["drivers"]))
+    out, on_m1 = (_daily_drivers(spec, f, source).dropna(subset=list(spec["drivers"])) for f in (front, m1))
     month = out["date"].dt.to_period("M")
     out = out[month >= discount.index.min()]
     month = month[out.index]
@@ -109,7 +146,7 @@ def _price_wcs_proxy(name: str, spec: dict, front: pd.DataFrame, source: str) ->
 
     out["value"] = out["value"] + anchor.map(discount).astype(float)
     for ticker, driver in spec["drivers"].items():
-        average = out[ticker].groupby(month).mean()
+        average = on_m1[ticker].groupby(on_m1["date"].dt.to_period("M")).mean()
         out["value"] += driver["beta"] * (out[ticker] - anchor.map(average).astype(float))
     out["value"] += sum(spec.get("add", {}).values())
     out["filled"] = anchor != month
@@ -121,12 +158,12 @@ def _price_wcs_proxy(name: str, spec: dict, front: pd.DataFrame, source: str) ->
     return out.assign(crude=name, uom=UOM, assumed=bool(spec["assumed"]))
 
 
-def _price_crude(name: str, spec: dict, front: pd.DataFrame, source: str) -> pd.DataFrame:
+def _price_crude(name: str, spec: dict, front: pd.DataFrame, m1: pd.DataFrame, source: str) -> pd.DataFrame:
     """One crude: base + market diff (`diff`) or the WCS proxy (`wcs_file`)."""
     if ("diff" in spec) == ("wcs_file" in spec):
         raise ValueError(f"{name}: crude spec needs exactly one of diff / wcs_file.")
     if "wcs_file" in spec:
-        return _price_wcs_proxy(name, spec, front, source)
+        return _price_wcs_proxy(name, spec, front, m1, source)
 
     out = _diff_same_month(front, _load_outright(spec["diff"], source))
     out["value"] = out["value"] + out["diff"]
@@ -139,11 +176,12 @@ def _price_crude(name: str, spec: dict, front: pd.DataFrame, source: str) -> pd.
     return out.assign(crude=name, uom=UOM, assumed=bool(spec["assumed"]), low_confidence=False)
 
 
-def build_crude_prices(cfg: dict) -> pd.DataFrame:
+def build_crude_prices(cfg: dict, contract: str = "front") -> pd.DataFrame:
     """crude_prices config block -> long table, newest date first."""
     source = cfg["source"]
-    front = _front_month(_load_outright(cfg["base"], source))
-    frames = [_price_crude(name, spec, front, source) for name, spec in cfg["crudes"].items()]
+    base = _load_outright(cfg["base"], source)
+    front, m1 = (_contract_month(base, cfg["base"], c) for c in (contract, "front"))
+    frames = [_price_crude(name, spec, front, m1, source) for name, spec in cfg["crudes"].items()]
 
     # Common start: the first day on which every crude has a price.
     start = max(frame["date"].min() for frame in frames)
@@ -158,13 +196,15 @@ def build_crude_prices(cfg: dict) -> pd.DataFrame:
 
 
 def run_crude_prices() -> pd.DataFrame:
-    """CL + diffs + WCS proxy -> data/refining/crude_prices.parquet"""
-    print("Crude prices")
-    prices = build_crude_prices(load_refining_cfg()["crude_prices"])
-    path = get_data_root() / "refining" / "crude_prices.parquet"
-    save_formatted_parquet(prices, path, CRUDE_COLUMNS)
-    print(f"  {len(prices):,} rows ({prices['crude'].nunique()} crudes) -> {path}")
-    return prices
+    """CL + diffs + WCS proxy -> crude_prices.parquet, front and roll. Returns front."""
+    tables = {}
+    for contract in CONTRACTS:
+        print(f"Crude prices, {contract} contract")
+        prices = tables[contract] = build_crude_prices(load_refining_cfg()["crude_prices"], contract)
+        path = price_folder(contract) / "crude_prices.parquet"
+        save_formatted_parquet(prices, path, CRUDE_COLUMNS)
+        print(f"  {len(prices):,} rows ({prices['crude'].nunique()} crudes) -> {path}")
+    return tables["front"]
 
 
 if __name__ == "__main__":

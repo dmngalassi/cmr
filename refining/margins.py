@@ -18,7 +18,15 @@ RIN: the prices of US gasoline and ULSD include the RIN cost, which the refinery
 Example, WTI super complex, 14-02-2025: 13.76 - 4.58 x 0.646 = 13.76 - 2.96 = 10.81 USD/bbl.
 Only at refinery level: it is a cost of selling, not of one unit.
 
-Inputs : data/refining/price_deck.parquet
+Roll-adjusted margin (refinery level, after RIN): net_after_rin_usd_bbl is the real margin, on the
+contract month of CL M1. When the month changes it jumps, even if the market does not move. So:
+    roll day  = 3 weekdays before CL expires, everything moves to the next month together
+    gap       = margin on the new month - margin on the old month, both on the roll day
+    radj      = margin + all the gaps after that day     (last value = real margin of the rolled month)
+    radj_chg  = daily change of radj = always the same contract month on both days
+Use radj_chg for signals and volatility. The level of radj has no meaning, only its changes.
+
+Inputs : data/refining/price_deck.parquet, data/refining/roll/price_deck.parquet
          data/refining/<config>/<mode>/<crude>/unit_balance.parquet
 Outputs: data/refining/<config>/<mode>/<crude>/unit_margins.parquet
          data/refining/<config>/<mode>/<crude>/refinery_margin.parquet
@@ -28,10 +36,10 @@ from __future__ import annotations
 
 import pandas as pd
 
+from refining.crude_prices import price_folder
 from refining.mass_balance import (
     M3_PER_BBL, assay_yields, bbl, load_refining_cfg, output_dir, resolve_mode,
 )
-from utils.paths import get_data_root
 from utils.savers import save_formatted_parquet
 
 
@@ -39,9 +47,11 @@ DATE_FMT = "%d-%m-%Y"
 TOL = 1e-9
 UNIT_COLUMNS = ["valuedate", "asof", "unit", "feed_t", "gross", "energy", "var_opex",
                 "cash", "fixed", "net", "net_usd_bbl_crude"]
-REFINERY_COLUMNS = ["valuedate", "asof", "crude_usd_bbl", "products_usd_bbl", "gross_usd_bbl",
+REFINERY_COLUMNS = ["valuedate", "asof", "matkey", "crude_usd_bbl", "products_usd_bbl", "gross_usd_bbl",
                     "cash_usd_bbl", "net_usd_bbl", "rin_usd_bbl", "net_after_rin_usd_bbl",
-                    "h2_import_t", "ng_bought_gj"]
+                    "h2_import_t", "ng_bought_gj", "radj_usd_bbl", "radj_chg_usd_bbl", "roll_day"]
+ROLL_COLUMNS = ["radj_usd_bbl", "radj_chg_usd_bbl", "roll_day"]
+ROLLED_MARGIN = "net_after_rin_usd_bbl"
 
 
 def _deck_wide(deck: pd.DataFrame, col: str) -> pd.DataFrame:
@@ -166,17 +176,38 @@ def build_margins(balance: pd.DataFrame, deck: pd.DataFrame, cfg: dict,
     ref["h2_import_t"] = -ref_net_t.get("hydrogen", 0.0)
     ref["ng_bought_gj"] = energy_gj.sum() - fg_made_t * mm["fuel_gas_gj_per_t"]
     ref["asof"] = asof
+    ref["matkey"] = (deck.assign(date=pd.to_datetime(deck["valuedate"], format=DATE_FMT))
+                     .drop_duplicates("date").set_index("date")["matkey"].reindex(prices.index))
     ref = ref.sort_index(ascending=False).reset_index()
     ref = ref.rename(columns={ref.columns[0]: "date"})
 
     for tbl in (unit_tbl, ref):
         tbl["valuedate"] = tbl["date"].dt.strftime(DATE_FMT)
     num_u = [c for c in UNIT_COLUMNS if c not in ("valuedate", "asof", "unit")]
-    num_r = [c for c in REFINERY_COLUMNS if c not in ("valuedate", "asof")]
+    columns = [c for c in REFINERY_COLUMNS if c not in ROLL_COLUMNS]
+    num_r = [c for c in columns if c not in ("valuedate", "asof", "matkey")]
     unit_tbl[num_u] = unit_tbl[num_u].astype(float).round(4)
     ref[num_r] = ref[num_r].astype(float).round(4)
     return (unit_tbl[UNIT_COLUMNS].reset_index(drop=True),
-            ref[REFINERY_COLUMNS].reset_index(drop=True))
+            ref[columns].reset_index(drop=True))
+
+
+def _add_roll_adjusted(front: pd.DataFrame, roll: pd.DataFrame) -> pd.DataFrame:
+    """front (margins on CL M1) + the roll-adjusted columns. roll: same margins on the roll contract.
+    Example, WTI super complex, roll day 17-03-2026: April 26.7, May 17.5,
+    so the gap of -9.2 is added to all earlier days."""
+    if not front["valuedate"].equals(roll["valuedate"]):
+        raise ValueError("Front and roll margins have different dates. Run the price scripts again.")
+    old, new = front.iloc[::-1], roll.iloc[::-1]                # oldest date first
+    contract = new["matkey"]
+    roll_day = contract.ne(contract.shift()) & contract.shift().notna()
+    if (old.loc[roll_day, "matkey"] != contract.shift()[roll_day]).any():
+        raise ValueError("On a roll day the front contract is not the one we roll out of.")
+    gap = (new[ROLLED_MARGIN] - old[ROLLED_MARGIN]).where(roll_day, 0.0)
+    gaps_after = gap.sum() - gap.cumsum()
+    radj = new[ROLLED_MARGIN] + gaps_after
+    return front.assign(radj_usd_bbl=radj.round(4), radj_chg_usd_bbl=radj.diff().round(4),
+                        roll_day=roll_day)[REFINERY_COLUMNS]
 
 
 def run_refinery_margins(config: str | None = None, mode: str | None = None,
@@ -191,8 +222,10 @@ def run_refinery_margins(config: str | None = None, mode: str | None = None,
 
     folder = output_dir(config, mode, crude)
     balance = pd.read_parquet(folder / "unit_balance.parquet")
-    deck = pd.read_parquet(get_data_root() / "refining" / "price_deck.parquet")
-    unit_tbl, ref = build_margins(balance, deck, cfg, config, mode, crude)
+    front, roll = (pd.read_parquet(price_folder(c) / "price_deck.parquet") for c in ("front", "roll"))
+    unit_tbl, ref = build_margins(balance, front, cfg, config, mode, crude)
+    _, ref_roll = build_margins(balance, roll, cfg, config, mode, crude)
+    ref = _add_roll_adjusted(ref, ref_roll)
 
     save_formatted_parquet(unit_tbl, folder / "unit_margins.parquet", UNIT_COLUMNS)
     save_formatted_parquet(ref, folder / "refinery_margin.parquet", REFINERY_COLUMNS)

@@ -19,7 +19,8 @@ Example, 18-12-2026 (matkey 012027): ULSD 134.84, RIN 12.7, Henry Hub 3.29
 
 Input : data/refining/{final_products,rin_cost}.parquet, data/eia/spot/raw.parquet (Henry Hub)
         data/prices/<source>/{C5_MB,NAP_NWE,IC4_MB}/px/fixed/outright.parquet
-Output: data/refining/intermediates.parquet (derived, rewritten each run)
+Output: data/refining/intermediates.parquet and data/refining/roll/intermediates.parquet
+        (front and roll contract, see crude_prices.py; derived, rewritten each run)
 
 Run from the repo root, after final_products and rin_cost:  python -m refining.intermediates
 """
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from refining.crude_prices import DATE_FMT, UOM, _diff_same_month
+from refining.crude_prices import CONTRACTS, DATE_FMT, UOM, _diff_same_month, price_folder
 from refining.mass_balance import M3_PER_BBL, load_refining_cfg
 from utils.paths import get_data_root, get_px_root
 from utils.savers import save_formatted_parquet
@@ -39,9 +40,9 @@ GAL_PER_BBL = 42
 # Every priced item inside this module: date index, columns value, filled, asof (datetime).
 
 
-def _load_final_products() -> tuple[dict, pd.DataFrame]:
+def _load_final_products(contract: str) -> tuple[dict, pd.DataFrame]:
     """product -> priced item, and front = one row per date with the CL contract month."""
-    df = pd.read_parquet(get_data_root() / "refining" / "final_products.parquet")
+    df = pd.read_parquet(price_folder(contract) / "final_products.parquet")
     df["date"] = pd.to_datetime(df["valuedate"], format=DATE_FMT)
     df["asof"] = pd.to_datetime(df["asof"], format=DATE_FMT)
     df = df.sort_values("date")
@@ -123,10 +124,10 @@ def _price_mix(name: str, spec: dict, items: dict, rin: pd.DataFrame, gas: pd.Da
     })
 
 
-def build_intermediates(cfg: dict) -> pd.DataFrame:
+def build_intermediates(cfg: dict, contract: str = "front") -> pd.DataFrame:
     """Full refining config -> long table, newest date first."""
     block = cfg["intermediates"]
-    items, front = _load_final_products()
+    items, front = _load_final_products(contract)
     dates = pd.DatetimeIndex(front["date"], name="date")
     rin = _load_rin_cost().reindex(dates)
     if rin["value"].isna().any():
@@ -157,13 +158,15 @@ def build_intermediates(cfg: dict) -> pd.DataFrame:
 
 
 def run_intermediates() -> pd.DataFrame:
-    """Final products + RIN cost + swaps -> data/refining/intermediates.parquet"""
-    print("Intermediate prices")
-    prices = build_intermediates(load_refining_cfg())
-    path = get_data_root() / "refining" / "intermediates.parquet"
-    save_formatted_parquet(prices, path, INTERMEDIATE_COLUMNS)
-    print(f"  {len(prices):,} rows ({prices['stream'].nunique()} streams) -> {path}")
-    return prices
+    """Final products + RIN cost + swaps -> intermediates.parquet, front and roll. Returns front."""
+    tables = {}
+    for contract in CONTRACTS:
+        print(f"Intermediate prices, {contract} contract")
+        prices = tables[contract] = build_intermediates(load_refining_cfg(), contract)
+        path = price_folder(contract) / "intermediates.parquet"
+        save_formatted_parquet(prices, path, INTERMEDIATE_COLUMNS)
+        print(f"  {len(prices):,} rows ({prices['stream'].nunique()} streams) -> {path}")
+    return tables["front"]
 
 
 if __name__ == "__main__":
