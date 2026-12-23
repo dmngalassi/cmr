@@ -110,6 +110,9 @@ Scripts: `refining/rin_cost.py`, then `refining/intermediates.py`. Parameters: `
 | COKER_GASOIL | VGO - treating cost | no | assumed |
 | LCO | GASOIL | no | assumed |
 | FCC_C4 | IC4_MB, Mont Belvieu isobutane | no | assumed |
+| SLURRY_LS (VGO sulphur below 0.5 %: WTI) | LSFO, NOT coded yet | yes, sold | assumed |
+| SLURRY_HS (Mars, Cold Lake) | HSFO, NOT coded yet | yes, sold | assumed |
+| UCO (unconverted oil of the hydrocracker) | VGO, NOT coded yet | yes, sold | assumed |
 
 Streams marked "no" are always processed in the current configurations: their price only splits the margin between units. Hydrogen and fuel gas keep their Henry Hub formulas.
 
@@ -149,6 +152,71 @@ Streams marked "no" are always processed in the current configurations: their pr
 **Data**
 - Daily, 10-01-2017 to 18-12-2026. The last EPA RIN price is 27-11-2026; later days keep the last RIN cost.
 - Rows using a forward filled input are marked `filled`.
+
+### 1.4 Octane value of the gasoline components
+
+Agreed, NOT coded yet: the model still sells every gasoline component at the GASOLINE price.
+
+**Rule:** price of the component = GASOLINE + (AKI - 87) x octane value. AKI = (RON + MON) / 2. GASOLINE is regular, 87 AKI.
+
+**Octane value** (USD/bbl per AKI point) = (premium - regular at the pump, USD/gal) x 0.38 / 6 x 42
+
+- **Pump prices:** EIA weekly, conventional gasoline, Gulf Coast (PADD 3). Free, long history. The last published week is carried forward.
+- **0.38** = wholesale spread / pump spread, average of four points: 0.50 (Argus, 14-06-2023), 0.21 (Argus, 14-02-2025), 0.37 (General Index, New York barges, August 2026), 0.44 (General Index, September 2026).
+- **6** = 93 - 87 AKI. Platts uses the same straight line for its Gulf octane value.
+- **Yearly values:** 2017 1.4, 2019 1.7, 2020 1.8, 2022 1.9, 2023 2.0, 2024 2.2, 2025 2.3.
+
+| Component | AKI | RON / MON | Source | Premium 2025, USD/bbl |
+|---|---|---|---|---|
+| Reformate, RON 100 | 94.1 | 100 / 88.2 | Gary & Handwerk | +16 |
+| Alkylate | 93.8 | 94.5 / 93.0 | Gary & Handwerk, C3 and C4 olefins | +15 |
+| Reformate, RON 96 | 90.8 | - | average of RON 94 (89.2) and RON 98 (92.3), Gary & Handwerk | +9 |
+| FCC gasoline | 85.9 | 91.0 / 80.7 | Gary & Handwerk, hydrotreated C5+ | -2 |
+| HC light naphtha | 82.6 | 82.8 / 82.4 | Gary & Handwerk | -10 |
+| Isomerate | 82.1 | 83.0 / 81.1 | Gary & Handwerk, once-through | -11 |
+
+- Gary & Handwerk = Table 12.1, read in the Colorado School of Mines slides CBEN409, chapter 11.
+- **Alkylate:** the table gives 96.6 for C4 olefins only, Argus quotes a 92.5 grade. We use 93.8, in between (our choice).
+
+**Not repriced with octane**
+
+- LSR and NAPHTHA: they have their own market price (C5_MB, NAP_NWE), which already includes their low octane.
+- VGO and COKER_GASOIL: still 0.7 GASOLINE + 0.3 ULSD, as checked against Argus.
+- These are transfer prices when the stream is processed. They change the margin of a unit, not the margin of the refinery.
+
+**Limits**
+
+- The ratio 0.38 is weak: four points between 0.21 and 0.50. The pump spread follows the trend, not the spikes (wholesale was about 50 c/gal at the end of September 2026).
+- Reformate is probably too low: on 14-02-2025 Argus had it 19 USD/bbl above regular, the straight line with the wholesale spread of that day gives 9. Part of the rest is its low vapour pressure, which we do not price.
+- No blending limits (octane, vapour pressure, benzene): every component is sold at its own value.
+- **Effect** (old prices, average 2025, super complex, first run with alkylate at 92.5): normal +1.1 WTI, +0.8 Mars, +0.4 Cold Lake; max gasoline +4.0, +2.9, +2.2 USD/bbl.
+
+**Slurry and UCO**
+
+- **Slurry:** unfiltered slurry is generally worth as much as No. 6 fuel oil (General Atomics). Carbon black makers used the Gulf high sulphur fuel oil as index; Birla Carbon moved to the 0.5 % grade on 01-08-2019 because of IMO 2020.
+- **Its sulphur** is not in the assay. We use the sulphur of the VGO and the same 0.5 % threshold as the residues.
+- **UCO:** no public price found. Topsoe describes it as a better FCC feed than untreated oil, so VGO is a prudent price.
+
+### 1.5 Costs
+
+Reviewed on 23-12-2026. One change agreed, NOT coded yet: gas for hydrogen from 160 to 180 MMBtu per t. All the other numbers of `margin_model` stay.
+
+- **Hydrogen** (USD/t) = 180 x Henry Hub + 300. Gas use from EIA (AEO 2026 assumptions, plant without carbon capture: 0.18 MMBtu per kg). The 300 covers operation and maintenance (about 140 in the EIA table) and part of the plant cost.
+- **Total cost check:** Valero, US Gulf Coast, first nine months of 2025: 4.50 USD/bbl of operating expenses, without depreciation. Our super complex in 2025 (energy + variable + fixed, before the hydrogen change): WTI 3.5, Mars 4.4, Cold Lake 4.7.
+- **Energy check,** thousand Btu per bbl of feed:
+
+| Unit | Model | US DOE |
+|---|---|---|
+| CDU | 95 to 107 | 109 |
+| VDU | 66 to 74 | 89 |
+| Reformer | 337 | 264 |
+| Hydrotreaters | 36 to 56 | 81 |
+| Alkylation | 87 | 245 to 250 |
+| FCC | 0, the coke it burns gives the heat | 183 |
+
+- **Limit:** alkylation energy is too low, but the unit is small. The correction would be about 0.02 USD/bbl.
+- **Limit:** no source found for the energy of coker and hydrocracker in this table, nor for the variable opex of each unit. Only the total is checked.
+- **Not included:** depreciation, interest, taxes and the cost of capital.
 
 ## 2. Correlations and yields
 
@@ -194,4 +262,78 @@ Streams marked "no" are always processed in the current configurations: their pr
 - **Modern cokers** at low pressure make less coke, about 1.45 x CCR in one example. We keep 1.6 (our choice), so Mars and Cold Lake margins are on the low side.
 - **Limits:** WTI (CCR 2.4) is far below the range of the data, so its coker yields are not reliable. Cold Lake (28.7) is slightly above it.
 
-### 2.2 Yields
+**Catalytic cracker (FCC)** - agreed, NOT coded yet: the model still uses the same yields for every crude.
+
+- **K factor** (Watson / UOP K) = (boiling point in degrees Rankine)^(1/3) / density. High = paraffinic, easy to crack. Low = aromatic: the catalyst cannot break the rings, so more LCO and slurry.
+- **Boiling point:** our estimate, the middle of each VGO cut of the assay, weighted by volume.
+- **Conversion** = 100 - LCO - slurry = conversion of the mode + 17.3 x (K - 12.46). WTI is the reference and keeps the yields of the mode.
+- **Coke** stays fixed. Gasoline, C4, LPG and fuel gas change in proportion to (conversion - coke). LCO and slurry change in proportion to (100 - conversion).
+
+| Normal mode, weight % | WTI | Mars | Cold Lake |
+|---|---|---|---|
+| K of the VGO | 12.46 | 11.74 | 11.34 |
+| Conversion | 77.0 | 64.5 | 57.6 |
+| Gasoline | 52.0 | 42.9 | 37.9 |
+| C4 + LPG + fuel gas | 19.5 | 16.1 | 14.2 |
+| LCO | 17.0 | 26.2 | 31.3 |
+| Slurry | 6.0 | 9.2 | 11.1 |
+| Coke | 5.5 | 5.5 | 5.5 |
+
+- **Source of 17.3:** Processes 2026, 14(1), 110, laboratory unit, 21 feeds with K 11.1 to 12.1. The full formula is conversion = -198.338 + 17.337 x K - 35.203 x nitrogen % + 0.946 x catalyst activity. We only use the K part.
+- **Checks on the slope:** 18.3 in the commercial unit of the same paper, about 15 in a Nigerian FCC (3 feeds), 24 to 29 on ten feeds with residue (Ng / Stratiev, our own fit).
+- **Checks on the level:** the other sources give 61 to 65 for Mars and 49 to 56 for Cold Lake.
+- **Limit, nitrogen:** left out (our choice, not in our data). It poisons the catalyst and would take roughly 3 to 6 more points off Cold Lake.
+- **Limit, sulphur:** VGO with 2 to 3.5 % sulphur is usually hydrotreated before the FCC. We do not have that unit, so its cost and its better yields are missing (backlog IMP-023).
+- **Limit, WTI:** its K (12.46) is above the range of the paper. It is only used as the reference point.
+- **Effect** (old prices, average 2025): Mars -0.3 and Cold Lake -0.6 USD/bbl in complex, about half in super complex.
+
+**Hydrocracker (HC) and H2S** - agreed, NOT coded yet: the model still sells 100 + H2 as products and gives no weight to the H2S.
+
+- **Yields** depend on the mode, not on the crude. The unit adds H2 and opens the rings, so a harder feed needs more temperature and more H2 but reaches the same conversion. The H2 rule is above (2.5 + 0.19 x S%).
+- **H2S:** the sulphur of the feed leaves as H2S, which is not a product. H2S = 1.063 x S% of the feed (34.08 / 32.06).
+- **Products** = 100 + H2 - H2S. All products of the mode are scaled in proportion to reach this total.
+- **H2S has no value** in the model. The sulphur sold would be worth little.
+- **Same rule for the DHT.** Sulphur of the feed = straight-run gasoil and LCO weighted by mass. LCO sulphur is not in the assay: we use the sulphur of the VGO it comes from (assumed).
+
+| Normal mode, super complex, weight % of feed | WTI | Mars | Cold Lake |
+|---|---|---|---|
+| HC: H2S | 0.2 | 2.5 | 3.7 |
+| HC: products | 102.4 | 100.5 | 99.5 |
+| DHT: H2S | 0.1 | 1.5 | 2.4 |
+| DHT: products | 100.6 | 99.4 | 98.7 |
+
+- **Check on the H2 rule:** H2 needed = hydrogen in the products - hydrogen in the feed (feed hydrogen % = 26 - 15 x density, typical values for the products). It gives 1.9 / 2.7 / 3.2 against 2.5 / 2.9 / 3.2 of our rule.
+- **Effect** (old prices, average 2025, super complex): HC -0.5 Mars and -0.8 Cold Lake, DHT -0.3 Mars and -0.5 Cold Lake USD/bbl.
+- **Limit:** the split between naphtha, jet and diesel is a typical value. We found no good public table by mode.
+- **Limit:** the sulphur of the coker gasoil is not in the assay. We use the sulphur of the VGO for the whole HC feed.
+
+**Other units**
+
+- **ISOM:** no change, 97 % isomerate (Penn State FSC 432 gives the same number).
+- **NHT:** no change, 99 % treated naphtha. The sulphur of the naphtha is low, so the H2S is ignored.
+- **KHT:** agreed, NOT coded yet: H2S taken out of the products with the same rule as the DHT, using the kerosene sulphur of the assay. Effect about -0.05 USD/bbl for Mars and Cold Lake.
+- **ALKY:** no change, 94 % alkylate, 5 % LPG, 1 % fuel gas of the FCC C4.
+  - One butylene (56 kg) + one isobutane (58 kg) = 114 kg of alkylate.
+  - Typical FCC C4 (Ullmann): 37 % isobutane, 50 % butylenes, 13 % butane. Using all the butylenes needs 52 of isobutane, so 15 are missing.
+  - Buying it would give about 102 alkylate and 13 LPG. Without it, about 73 alkylate. Our 94 therefore assumes that the missing isobutane is available.
+  - **Limit:** the purchase of isobutane is not in the model. Estimated effect below 0.1 USD/bbl (backlog IMP-024).
+
+### 2.2 Yields by mode
+
+No change to the modes (agreed). Yields for WTI, weight %; the crude effects of 2.1 come on top.
+
+| Lever | Max gasoline | Normal | Max diesel |
+|---|---|---|---|
+| Naphtha to the reformer, up to | 175 C | 150 C | about 140 C |
+| End of the gasoil | 350 C | 370 C | about 390 C |
+| Reformer, RON | 100 | 96 | 96 |
+| FCC, conversion | 83 | 77 | 66 |
+| FCC, gasoline / LCO / slurry | 55 / 12.5 / 4.5 | 52 / 17 / 6 | 45 / 25 / 9 |
+| HC, naphtha / jet + diesel | 45 / 44 | 25 / 65 | 15 / 77 |
+| HC, base H2 | 2.8 | 2.5 | 2.5 |
+
+- Coker, ISOM, NHT, KHT and DHT have the same yields in every mode. ALKY follows the C4 of the FCC.
+- **RON 100 in max gasoline** gives less reformate than RON 96. It only pays with the octane value of 1.4.
+- **Check, FCC:** a KBR pilot test at conversion 66 gives gasoline 47, LCO 24, slurry 9.
+- **Limit, FCC in max diesel:** the K rule brings the conversion to 53 for Mars and 47 for Cold Lake, below the lowest KBR test (59). We keep it (our choice).
+- **Limit, HC in max diesel:** the hydrogen balance suggests about 0.3 less H2 than in normal mode. We keep 2.5.
