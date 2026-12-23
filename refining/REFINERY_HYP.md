@@ -154,4 +154,44 @@ Streams marked "no" are always processed in the current configurations: their pr
 
 ### 2.1 Correlations
 
+**Reformer (REF)** - agreed, NOT coded yet: the model still uses 84 + 0.25 x (N+2A - 68.3) for reformate and 3.0 + 0.04 x (N+2A - 68.3) for H2, N+2A in weight %.
+
+- **N+2A** = naphthenes + 2 x aromatics of the heavy naphtha (reformer feed). High = more reformate, less gas.
+- **Reformate, vol %** = 142.7914 - 0.77033 x RON + 0.219122 x (N+2A), with N+2A in **volume %**. Source: Fahim, Fundamentals of Petroleum Refining, table 5.3, read from a second-hand copy; to be checked on the book.
+- **Units:** the assays give N and A in weight %. Converted with typical densities: paraffins 0.700, naphthenes 0.775, aromatics 0.870. Yield goes back to weight % with reformate density 0.795 and the feed density of each crude.
+- **RON (our choice):** 96 for normal and max diesel, 100 for max gasoline. More RON = less reformate.
+- **H2:** to be decided. The book formula has to be verified first; until then the old rule stays.
+- **Gas and LPG:** what is left, split as in the base yields.
+
+| Reformate, weight % | Old | New, RON 96 | New, RON 100 |
+|---|---|---|---|
+| WTI Light | 84.0 | 88.5 | 85.2 |
+| Mars | 77.8 | 84.1 | 80.8 |
+| Cold Lake | 83.4 | 86.9 | 83.6 |
+
+- **Check:** a semi-regenerative plant reports 81 to 86 weight % at RON 93 to 97, so the formula is a bit optimistic.
+- **Limit:** reformate is priced as 87 octane gasoline, without the premium for its higher octane.
+
+**Hydrogen consumption** - agreed, NOT coded yet: the model still uses fixed values (DHT 1.0, HC 2.5, KHT 0.15 weight % of feed).
+
+| Unit | Rule, H2 in weight % of feed | WTI | Mars | Cold Lake |
+|---|---|---|---|---|
+| DHT, gasoil | scf/bbl = 110.7 x S% + 10.2 x (% sulphur removed) - 659, down to 15 ppm | 0.63 | 0.89 | 0.98 |
+| DHT, LCO | 1.3 fixed (about 800 scf/bbl, mostly aromatics) | 1.3 | 1.3 | 1.3 |
+| HC | 2.5 + 0.19 x S% of the VGO | 2.5 | 2.9 | 3.2 |
+| KHT | 0.15 fixed (mild treatment) | 0.15 | 0.15 | 0.15 |
+
+- **DHT gasoil** is an empirical correlation (Maples, from the Colorado School of Mines course CBEN409), not stoichiometry. Conversion: 1 scf of H2 = 0.00241 kg.
+- **HC:** only the sulphur part is stoichiometric: 3 H2 per S atom removed = 0.19 weight % of H2 per 1 % of sulphur.
+- **Excess H2:** the reactors run with much more H2 than they consume, but the excess is recycled. The model only counts what is consumed.
+- **Limit:** H2 lost in purges and dissolved in the products is not added separately.
+- **Effect:** less than 0.10 USD/bbl of crude for each correction.
+
+**Coker** - no change, already in the code. Gary & Handwerk, weight % of feed, CCR of the vacuum residue:
+
+- Coke = 1.6 x CCR | gas = 7.8 + 0.144 x CCR | naphtha = 11.29 + 0.343 x CCR | gasoil = the rest.
+- **Check:** on six residues with CCR 14.6 to 25.5 (delayed coking review, data of 1982) the coke formula is off by about 2 points on average.
+- **Modern cokers** at low pressure make less coke, about 1.45 x CCR in one example. We keep 1.6 (our choice), so Mars and Cold Lake margins are on the low side.
+- **Limits:** WTI (CCR 2.4) is far below the range of the data, so its coker yields are not reliable. Cold Lake (28.7) is slightly above it.
+
 ### 2.2 Yields
