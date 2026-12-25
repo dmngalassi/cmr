@@ -36,3 +36,5 @@ reports/ split into refining, books_strategies and models.
 Refinery engine v2: new yields (reformer, H2, FCC, H2S), market prices, octane value and net margin after RIN. History from 10-01-2017. Results in refining/REFINERY_HYP.md section 3.
 Roll-adjusted margin: price tables on two contracts (front and roll, 3 weekdays before the CL expiry), new columns radj_usd_bbl, radj_chg_usd_bbl, roll_day and matkey in refinery_margin.parquet. The real margin does not change. Rules in refining/REFINERY_HYP.md section 4.
 Report published: reports/refining/06_refinery_margin_model_v2.pdf.
+25-12-2026
+Super complex: VGO split FCC / HC from 50/50 to 65/35 (PADD 3 capacities, EIA refcap 2026). Margin after RIN 0.1 to 0.3 USD/bbl lower on average in 2025. Report 06 still shows 50/50. Blending and capacities / single refineries written in refining/REFINERY_HYP.md section 5.

@@ -333,6 +333,7 @@ No change to the modes (agreed). Yields for WTI, weight %; the crude effects of 
 | HC, naphtha / jet + diesel | 45 / 44 | 25 / 65 | 15 / 77 |
 | HC, base H2 | 2.8 | 2.5 | 2.5 |
 
+- **VGO split, super complex:** 65 % to the FCC, 35 % to the HC, in every mode (50/50 until 25-12-2026). Source: PADD 3 capacities, FCC 2.74 and HC 1.43 million barrels per stream day, so 66/34 (EIA refcap 2026). The coker gasoil still goes only to the HC. Complex: 100 % to the FCC.
 - Coker, ISOM, NHT, KHT and DHT have the same yields in every mode. ALKY follows the C4 of the FCC.
 - **RON 100 in max gasoline** gives less reformate than RON 96. It only pays with the octane value of 1.4.
 - **Check, FCC:** a KBR pilot test at conversion 66 gives gasoline 47, LCO 24, slurry 9.
@@ -361,20 +362,33 @@ Super complex, normal mode, average 2025, USD/bbl. Test with one pump price per 
 | RIN cost | -3.5 | -3.5 | -3.6 |
 | **Net margin after RIN** | **10.8** | **8.0** | **8.2** |
 
-- **Check:** Valero, US Gulf Coast, January to September 2025: refining margin 11.24 - operating expenses 4.50 = 6.7 USD/bbl before depreciation. Ours after RIN in the same months: WTI 10.0, Mars 6.8, Cold Lake 7.3. Valero runs a mix of crudes, with stops and real blending limits, so a model a bit above is expected.
+The table above has the old VGO split, 50/50. With 65/35 and weekly pump prices, margin after RIN, USD/bbl:
+
+| Super complex | WTI | Mars | Cold Lake |
+|---|---|---|---|
+| Normal, 2025, 50/50 | 10.8 | 8.1 | 8.3 |
+| **Normal, 2025, 65/35** | **10.7** | **7.9** | **8.0** |
+| Max gasoline, 2025, 65/35 | 11.5 | 8.3 | 8.5 |
+| Max diesel, 2025, 65/35 | 11.1 | 8.4 | 8.3 |
+| Normal, 18-12-2026, 50/50 | 18.9 | 19.9 | 22.8 |
+| **Normal, 18-12-2026, 65/35** | **18.4** | **19.3** | **22.0** |
+
+The HC earns more than the FCC, above all when diesel is expensive, so the margin goes down. Daily changes are almost the same (correlation above 0.999).
+
+- **Check:** Valero, US Gulf Coast, January to September 2025: refining margin 11.24 - operating expenses 4.50 = 6.7 USD/bbl before depreciation. Ours after RIN in the same months: WTI 9.8, Mars 6.7, Cold Lake 7.1. Valero runs a mix of crudes, with stops and real blending limits, so a model a bit above is expected.
 - **Limit, 20-04-2020:** WTI was negative that day, so the margin (above 60 USD/bbl) has no meaning. Leave it out of averages.
 
 ## 4. Roll-adjusted margin
 
 Coded on 23-12-2026 in `crude_prices.py` (contract month) and `margins.py` (adjustment). Columns in `refinery_margin.parquet`.
 
-**Why:** all prices are for the contract month of CL M1. When CL moves to the next month the margin jumps, even if no price moved. 23-03-2026, WTI super complex normal: the margin after RIN fell 17.1, but on the same contract it fell only 5.2.
+**Why:** all prices are for the contract month of CL M1. When CL moves to the next month the margin jumps, even if no price moved. 23-03-2026, WTI super complex normal: the margin after RIN fell 16.8, but on the same contract it fell only 5.0.
 
 **Rule**
 - **One roll for everything:** crude, products and intermediates move to the next month on the same day, on the CL calendar. This also applies when the other contract is still trading: in mid March 2026 April ULSD was alive, but the refinery buys May crude, so it sells May ULSD. Mixing the two months would not be a margin.
 - **Roll day:** 3 weekdays before the CL last trade date, or the last trading day before it. It is the rule of `calculators/roll_adjust.py`, and gives the same contract as the CL `radj` file on all 2,502 days.
 - **Diffs:** always the diff of the same month as the CL contract. MEH April = CL April + HOU_CL April. CL was the first contract to expire in all 120 months from 2017 to 2026, so on the roll day both months have a price.
-- **Gap** = margin on the new month - margin on the old month, both on the roll day. It is added to all the days before. 17-03-2026: May 17.5 - April 26.7 = -9.2.
+- **Gap** = margin on the new month - margin on the old month, both on the roll day. It is added to all the days before. 17-03-2026: May 17.1 - April 26.2 = -9.1.
 - **Adjusted on the margin, not on each price:** the margin is a sum of prices, so the result is the same when all roll on the same day. The single `radj` files cannot be used: they exist only for CL, RB and HO, and RB and HO roll on other days.
 - **Cold Lake:** the monthly averages of its daily drivers always come from CL M1, so the roll changes only the contract.
 
@@ -387,6 +401,74 @@ Coded on 23-12-2026 in `crude_prices.py` (contract month) and `margins.py` (adju
 | `matkey` | contract month of the real margin | checks |
 
 **Limits**
-- The level of `radj_usd_bbl` has no meaning: it falls to about -77 in the past for WTI, because the gaps add up. Never read it as a margin.
+- The level of `radj_usd_bbl` has no meaning: it falls to about -76 in the past for WTI, because the gaps add up. Never read it as a margin.
 - It removes the roll, not the noise of the inputs. The EIA spot can move a lot in one day: on 15-10-2026 gasoline fell 10.2 and jet 9.6, and the margin 10.5.
 - It does not solve the look-ahead: EIA, RIN and WCS figures are dated on the day they refer to, not on the day they were published (IMP-025).
+
+## 5. Looking forward
+
+Agreed on 25-12-2026 as the next improvements. **Not coded.** Before each one: discuss the hypotheses, then code.
+
+### 5.1 Blending model and RVP (IMP-010)
+
+**Today:** each gasoline component is sold alone, at GASOLINE + (AKI - 87) x octane value. There is no pool, no vapour pressure (RVP) and no butane.
+
+**Idea:** a separate model after the mass balance.
+
+| | |
+|---|---|
+| In | Barrels of each component, plus butane bought at C4_MB |
+| Limits | AKI >= 87, RVP by season; later sulphur and benzene |
+| Out | The blend worth the most. Its value replaces the price component by component |
+
+- **AKI >= 87, not = 87:** extra octane has a value, so the plant should not be forced to throw it away. But not all of it can be sold as premium: this upper limit is still to define.
+- **AKI of the pool today:** average weighted by barrels. Super complex 87.6 to 90.6. Below 87 only Cold Lake in hydroskimming and complex, normal and max diesel (85.9 to 86.8).
+- **RVP rule:** RVP is measured at one fixed temperature (100 F), so there is no need for Antoine or a molecular model. The blend follows RVP^1.25, averaged by volume (CBEN409, chapter 11).
+- **RVP of the components, psi:** n-butane 52, reformate about 3, alkylate 4.6 to 5.7, isomerate 13.5. FCC gasoline and HC light naphtha still to find.
+- **First test, 14-02-2025:** with a limit of 13.5 psi, one barrel of reformate takes 0.19 barrels of butane. Butane costs 43.5 and becomes gasoline at 89.6: about +10 USD/bbl, octane included. This explains the gap with Argus (19 above regular, our straight line gives 9). One date only. With 9 psi it is about +5.
+- **Effect on the margin, rough upper limit:** super complex Mars, 2025 prices: 0.7 USD/bbl of crude in summer, 2 in winter.
+- **To verify:** the RVP limits by month on the Gulf. 9 and 13.5 psi are our assumption.
+- **Other weak point:** the AKI of each component is a typical value (Gary & Handwerk), the same for every crude. Only the reformate changes with the mode.
+
+### 5.2 Capacities and single refineries (IMP-008, IMP-027)
+
+**Today:** four ideal plants with no limits. Each unit takes all the feed it gets, so every crude has a plant of the right size and an empty coker costs nothing. This is why WTI looks better than Mars in the super complex.
+
+Feed of each unit, % of the CDU, super complex, normal mode:
+
+| Unit | PADD 3 total | WTI | Mars | Cold Lake |
+|---|---|---|---|---|
+| VDU | 44 | 20 | 48 | 61 |
+| Coker (PADD 3: all thermal cracking) | 16 | 4 | 25 | 32 |
+| FCC | 26 | 10 | 15 | 19 |
+| HC | 14 | 9 | 18 | 18 |
+| Reformer | 18 | 30 | 23 | 19 |
+
+Source: EIA Refinery Capacity Report 2026, Table 1, 58 refineries, barrels per stream day.
+
+**Option A: one average plant with limits.** Simple, but no real refinery looks like the average.
+
+**Option B: real plants, one by one (preferred).** The same report gives the capacities plant by plant (Table 3). Examples, % of the CDU, read from the PDF and to be checked on the original table:
+
+| Plant | Coker | FCC | HC | Like our |
+|---|---|---|---|---|
+| Krotz Springs | 0 | 41 | 0 | complex |
+| Placid, Port Allen | 0 | 30 | 0 | complex |
+| Marathon Garyville | 17 | 23 | 20 | super complex |
+| Citgo Lake Charles | 22 | 30 | 10 | super complex |
+| ExxonMobil Baton Rouge | 23 | 46 | 5 | super complex, FCC type |
+| Chevron Pascagoula | 28 | 24 | 32 | super complex, coker and HC type |
+
+- **Rules to agree:** feed above the capacity is sold as an intermediate; fixed costs are paid on the capacity and not on the feed; a mix of crudes, because no single crude fills a plant well.
+- **Start** with 5 or 6 plants, each one a block in `refining.yaml`.
+
+**V3: every refinery optimised.** At the prices of the day each plant chooses the crude mix and the mode with the best margin, within its limits. The sum is weighted by capacity. One model, two readings:
+
+| Reading | Question | Use |
+|---|---|---|
+| Crude | How much is each grade worth to the refiner, against its market differential? | Which grade is pulled: crude differentials |
+| Products | How much gasoline and diesel come out, and how is it changing? | Future supply of products: HO against RB, cracks |
+
+- **Limits:** similar plants all make the same choice on the same day, so the size of the move is exaggerated: use the direction. Prices are given, so the model shows where the pressure is and not where the market ends.
+- **Needs:** 5.1, publication dates (IMP-025), more crudes with assay and price (LLS, WTI Midland, an imported medium sour).
+- **Test before any trading use:** when the model moves to diesel, the EIA distillate yield of PADD 3 should rise in the following weeks.

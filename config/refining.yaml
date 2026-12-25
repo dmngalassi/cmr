@@ -386,7 +386,7 @@ margin_model:
         hsr:              {NHT: 1.0}
         kero:             {KHT: 1.0}
         sr_gasoil:        {DHT: 1.0}
-        vgo:              {FCC: 0.5, HC: 0.5}
+        vgo:              {FCC: 0.65, HC: 0.35}   # PADD 3 capacities, REFINERY_HYP.md 2.2
         vr:               {COKER: 1.0}
         coker_naphtha:    {NHT: 1.0}
         coker_gasoil:     {HC: 1.0}

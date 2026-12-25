@@ -15,7 +15,7 @@ the units still add up to the refinery (checked every run).
 
 RIN: the prices of US gasoline and ULSD include the RIN cost, which the refinery pays back:
     net after RIN = net - RIN cost of the day x barrels of gasoline and ULSD made / barrels of crude
-Example, WTI super complex, 14-02-2025: 13.76 - 4.58 x 0.646 = 13.76 - 2.96 = 10.81 USD/bbl.
+Example, WTI super complex, 14-02-2025: 13.64 - 4.58 x 0.650 = 13.64 - 2.98 = 10.67 USD/bbl.
 Only at refinery level: it is a cost of selling, not of one unit.
 
 Roll-adjusted margin (refinery level, after RIN): net_after_rin_usd_bbl is the real margin, on the
@@ -194,8 +194,8 @@ def build_margins(balance: pd.DataFrame, deck: pd.DataFrame, cfg: dict,
 
 def _add_roll_adjusted(front: pd.DataFrame, roll: pd.DataFrame) -> pd.DataFrame:
     """front (margins on CL M1) + the roll-adjusted columns. roll: same margins on the roll contract.
-    Example, WTI super complex, roll day 17-03-2026: April 26.7, May 17.5,
-    so the gap of -9.2 is added to all earlier days."""
+    Example, WTI super complex, roll day 17-03-2026: April 26.2, May 17.1,
+    so the gap of -9.1 is added to all earlier days."""
     if not front["valuedate"].equals(roll["valuedate"]):
         raise ValueError("Front and roll margins have different dates. Run the price scripts again.")
     old, new = front.iloc[::-1], roll.iloc[::-1]                # oldest date first
