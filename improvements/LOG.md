@@ -34,3 +34,5 @@ define the restructuring of prices data. From data/tickers to data/{provider_nam
 Report published: reports/refining/05_refinery_model_hypothesis.pdf (prices, octane, yields and costs agreed for the refinery model; yields and octane not coded yet).
 reports/ split into refining, books_strategies and models.
 Refinery engine v2: new yields (reformer, H2, FCC, H2S), market prices, octane value and net margin after RIN. History from 10-01-2017. Results in refining/REFINERY_HYP.md section 3.
+Roll-adjusted margin: price tables on two contracts (front and roll, 3 weekdays before the CL expiry), new columns radj_usd_bbl, radj_chg_usd_bbl, roll_day and matkey in refinery_margin.parquet. The real margin does not change. Rules in refining/REFINERY_HYP.md section 4.
+Report published: reports/refining/06_refinery_margin_model_v2.pdf.
