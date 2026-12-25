@@ -38,14 +38,14 @@ def get_pages():
         ],
         "Supply & Demand": [
             st.Page(
-                "pages/snd/snd_ovw.py",
-                title="Overview",
-                icon=":material/oil_barrel:",
-            ),
-            st.Page(
                 "pages/snd/us_weekly.py",
                 title="US Weekly",
                 icon=":material/flag:",
+            ),
+            st.Page(
+                "pages/snd/us_refining.py",
+                title="US Refining",
+                icon=":material/factory:",
             ),
         ],
         "Money Flow": [

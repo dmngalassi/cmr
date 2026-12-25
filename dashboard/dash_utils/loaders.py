@@ -252,3 +252,35 @@ def load_cta(source: str, ticker: str, combo: str, table: str) -> pd.DataFrame:
         raise FileNotFoundError(f"CTA file not found: {file_path}")
     return _read_model_parquet(str(file_path), file_path.stat().st_mtime)
 
+
+
+# ---------------------------------------------------------------------------
+# Refinery model (data/refining/..., written by runners/run_refining_pipeline.py)
+# ---------------------------------------------------------------------------
+
+@st.cache_data(show_spinner=False)
+def _read_refining_parquet(path_str: str, mtime: float) -> pd.DataFrame:
+    """Read a refinery file as it is; add a parsed `date` and sort by it when there is a valuedate (cached)."""
+    data = pd.read_parquet(path_str)
+    if "valuedate" in data.columns:
+        data["date"] = pd.to_datetime(data["valuedate"], format="%d-%m-%Y")
+        data = data.sort_values("date", kind="stable").reset_index(drop=True)
+    return data
+
+
+def refining_path(*parts: str) -> Path:
+    """data/refining/<parts>.parquet, e.g. refining_path("roll", "price_deck")."""
+    return get_data_root().joinpath("refining", *parts).with_suffix(".parquet")
+
+
+def load_refining(*parts: str) -> pd.DataFrame:
+    """Load a refinery model file.
+
+    Examples:
+        load_refining("price_deck")
+        load_refining("super_complex", "normal", "mars", "refinery_margin")
+    """
+    file_path = refining_path(*parts)
+    if not file_path.exists():
+        raise FileNotFoundError(f"Refinery file not found: {file_path}")
+    return _read_refining_parquet(str(file_path), file_path.stat().st_mtime)

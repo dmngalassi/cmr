@@ -60,7 +60,7 @@ def render_radj_section(ticker):
         selected_range = st.radio(
             "Data range",
             RANGE_OPTIONS,
-            index=5,
+            index=RANGE_OPTIONS.index("1Y"),
             horizontal=True,
             key=f"{ticker}_radj_range",
         )
@@ -179,7 +179,7 @@ def render_technicals_risk_section(ticker, product_name):
         selected_range = st.radio(
             "Data range",
             RANGE_OPTIONS,
-            index=5,
+            index=RANGE_OPTIONS.index("1Y"),
             horizontal=True,
             key=f"{ticker}_tech_range",
         )
