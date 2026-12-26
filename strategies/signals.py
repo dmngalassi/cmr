@@ -16,6 +16,7 @@ from backtest.io import (
 )
 from strategies.v1.carry import build_carry
 from strategies.v1.cover import build_cover
+from strategies.v1.margin import build_margin
 
 
 SIGNAL_COLUMNS = [
@@ -34,6 +35,7 @@ SIGNAL_COLUMNS = [
 SIGNAL_BUILDERS = {
     "carry": build_carry,
     "cover": build_cover,
+    "margin": build_margin,
 }
 
 

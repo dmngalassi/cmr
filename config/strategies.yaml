@@ -125,3 +125,54 @@ strategies:
       both: {<<: *cover, signal: both}
       both_price: {<<: *cover, signal: both, price_check: {window: 90, pct: 0.75}}
       both_runs: {<<: *cover, signal: both, runs_check: runs_utilization}
+
+  # Refinery margins (strategies/v1/margin.py) on RB-HO and the 3-2-1. Grid frozen 26-12-2026 before any run.
+  # Research only: the margins stop at 18-12-2026. Rejected 26-12-2026 (v1/reports/MARGIN.md).
+  # Names: <idea>_<signal>_<timing>_<plant>, own_* = benchmark on the price of the spread itself
+  #   plant: wti = complex on WTI Houston, mars = super complex on Mars
+  margin:
+    param_sets:
+      switch_zero_early_wti: &margin
+        dataset: outright
+        var_parameter: var90
+        tickers: [RB_HO]
+        mseries: 3                  # yields react after about 5 weeks
+        instrument:                 # RB-HO = 1 RB + 1 HO (2 ticks), 3-2-1 per 1,000 bbl of crude (1 crack tick)
+          contract_size: {RB_HO: 1000, CRACK_321: 1000}
+          cost_per_side: {RB_HO: 0.0084, CRACK_321: 0.01}
+          max_lots: {RB_HO: 250, CRACK_321: 250}
+        idea: switch
+        signal: zero
+        timing: early
+        plant: {config: complex, crude: wti_light}
+        threshold: 1.0              # signal extreme: standard deviations
+        window: 250
+        average_days: 5
+        change_days: 20             # catchup only
+        roll_mode: same_day         # roll the position, do not close it
+        exit: {sl_var: 3.0, tp_var: 3.0, max_hold: null, exit_on_flip: false}   # closes when the signal ends (hold)
+      switch_zero_early_mars: {<<: *margin, plant: {config: super_complex, crude: mars}}
+      switch_zero_confirmed_wti: {<<: *margin, timing: confirmed}
+      switch_zero_confirmed_mars: {<<: *margin, timing: confirmed, plant: {config: super_complex, crude: mars}}
+      switch_zero_late_wti: {<<: *margin, timing: late}
+      switch_zero_late_mars: {<<: *margin, timing: late, plant: {config: super_complex, crude: mars}}
+      switch_extreme_early_wti: {<<: *margin, signal: extreme}
+      switch_extreme_early_mars: {<<: *margin, signal: extreme, plant: {config: super_complex, crude: mars}}
+      switch_extreme_confirmed_wti: {<<: *margin, signal: extreme, timing: confirmed}
+      switch_extreme_confirmed_mars: {<<: *margin, signal: extreme, timing: confirmed, plant: {config: super_complex, crude: mars}}
+      switch_extreme_late_wti: {<<: *margin, signal: extreme, timing: late}
+      switch_extreme_late_mars: {<<: *margin, signal: extreme, timing: late, plant: {config: super_complex, crude: mars}}
+      level_early_wti: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: level, signal: extreme}
+      level_early_mars: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: level, signal: extreme, plant: {config: super_complex, crude: mars}}
+      level_confirmed_wti: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: level, signal: extreme, timing: confirmed}
+      level_confirmed_mars: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: level, signal: extreme, timing: confirmed, plant: {config: super_complex, crude: mars}}
+      level_late_wti: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: level, signal: extreme, timing: late}
+      level_late_mars: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: level, signal: extreme, timing: late, plant: {config: super_complex, crude: mars}}
+      catchup_wti: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: catchup, signal: extreme}
+      catchup_mars: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: catchup, signal: extreme, plant: {config: super_complex, crude: mars}}
+      own_rbho_early: {<<: *margin, idea: own, signal: extreme}
+      own_rbho_confirmed: {<<: *margin, idea: own, signal: extreme, timing: confirmed}
+      own_rbho_late: {<<: *margin, idea: own, signal: extreme, timing: late}
+      own_321_early: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: own, signal: extreme}
+      own_321_confirmed: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: own, signal: extreme, timing: confirmed}
+      own_321_late: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: own, signal: extreme, timing: late}

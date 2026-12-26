@@ -52,6 +52,10 @@ def resolve_params(strategy: str, param_set: str) -> dict:
     global_params = dict(config["global"])
     if "var_parameter" in set_params:
         global_params["var_parameter"] = set_params["var_parameter"]
+    # Contract size, cost and lot cap of an instrument used by one strategy only (e.g. margin). Kept in
+    # the param_set: a change of the global block would break the frozen params of the other strategies.
+    for key, by_ticker in (set_params.get("instrument") or {}).items():
+        global_params[key] = {**global_params[key], **by_ticker}
 
     return {
         "strategy": strategy,
