@@ -1,4 +1,4 @@
-# Portfolio books built from strategy lines (strategies/book.py, STRATEGIES.md 2.8).
+# Portfolio books built from strategy lines (strategies/book.py, strategies/STRATEGIES.md).
 # A book only sizes and risk-manages: direction and timing come from each line's
 # own backtest (data/sst/<source>/<T>/<strategy>/<param_set>/). Once a book's OOS
 # has been looked at, its params are frozen: changes need a new book name.

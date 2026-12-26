@@ -1,3 +1,4 @@
+# ARCHIVE (v0): reference only, not run by any runner. See strategies/STRATEGIES.md, section 1.
 """Composite diagnostics: how do the survivor lines interact? (STRATEGIES 2.4)
 
 Read-only analysis on existing backtest outputs, no engine run, no tuning.

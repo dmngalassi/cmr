@@ -32,10 +32,7 @@ from backtest.io import load_px, load_strategies_config
 from utils.paths import DEFAULT_SOURCE, get_data_root
 
 
-SOURCE = DEFAULT_SOURCE                  # live; eia_historical kept selectable for comparison
-SOURCES = [DEFAULT_SOURCE, "eia_historical"]
-SOURCE_HELP = ("live = Barchart 2014 to 18-12-2026 + finzdata after, M1-M18. "
-               "eia_historical = legacy EIA M1-M4, ends 05-04-2024, kept for comparison until retired.")
+SOURCE = DEFAULT_SOURCE                  # live
 TABLES = ("daily", "book_risk", "trades", "positions", "weights", "report", "risk_contrib")
 BBL_PER_LOT = 1000.0                     # CL, HO, RB and the cracks are all 1000 bbl contracts
 JUMP_KEY = "risk_jump"                   # {"label": ..., "date": date} set by the Books page
@@ -448,18 +445,13 @@ def _risk_tab(label: str, source: str) -> None:
     st.caption("Black dotted line = selected date; purple dashed = end of IS (OOS after).")
 
 
-def _source_picker() -> str:
-    """Page-level price tree radio, shared by the Books and Risk metrics pages (same key)."""
-    return st.radio("Price tree", SOURCES, index=0, horizontal=True, key="book_source", help=SOURCE_HELP)
-
-
 def _no_books_info(source: str) -> None:
     st.info(f"No book outputs under data/sst/{source}/_book/ yet. "
             f"Run `python -m runners.run_book` with source='{source}'.")
 
 
 def render_risk_metrics_section(source: str | None = None) -> None:
-    source = source or _source_picker()
+    source = source or SOURCE
     labels = list_books(source)
     if not labels:
         _no_books_info(source)
@@ -718,7 +710,7 @@ def _compare_tab(labels: list[str], source: str) -> None:
 
 
 def render_books_section(source: str | None = None) -> None:
-    source = source or _source_picker()
+    source = source or SOURCE
     labels = list_books(source)
     if not labels:
         _no_books_info(source)

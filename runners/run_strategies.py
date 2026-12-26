@@ -3,8 +3,8 @@
 Edit STRATEGIES_TO_RUN to choose what runs, then (repo root):
     python -m runners.run_strategies
 One strategy / param set from code:
-    run_strategies("tf")                    # every param set of tf
-    run_strategies("r2v", "trend_p80")      # one param set
+    run_strategies("carry")                 # every param set of carry
+    run_strategies("carry", "m2_q_v60")     # one param set
 """
  
 from time import perf_counter

@@ -1,4 +1,4 @@
-"""Portfolio book: size and risk-manage survivor lines (config/book.yaml, STRATEGIES 2.8).
+"""Portfolio book: size and risk-manage survivor lines (config/book.yaml).
 
 Each line keeps its own direction and timing (its backtest trades). The book only decides
 how big, day by day, with the 1-day execution lag of the engine:
@@ -240,7 +240,7 @@ def es_and_components(scen: np.ndarray, q: float) -> tuple[float, np.ndarray]:
 
 # ------------------------------------------------------------------ runner
 def run_book(book: str = "survivors_v0", variant: str | None = None,
-             source: str = "eia_historical", save: bool = True) -> dict:
+             source: str = "live", save: bool = True) -> dict:
     """Simulate one book variant day by day; print the report; save the 5 tables."""
     cfg = load_book_config(book, variant)
     label = f"{book}/{variant}" if variant else book
@@ -555,7 +555,7 @@ def run_book(book: str = "survivors_v0", variant: str | None = None,
 
 
 def compare_books(book: str = "survivors_v0", variants: list[str] | None = None,
-                  source: str = "eia_historical") -> pd.DataFrame:
+                  source: str = "live") -> pd.DataFrame:
     """Side-by-side report of saved variants (one row per variant x sample)."""
     variants = variants or book_variants(book)
     rows = []

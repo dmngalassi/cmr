@@ -5,14 +5,12 @@ from pathlib import Path
 # sub-folder inside each ticker. Keys are the source names used everywhere
 # else (data/sst/<source>/, data/models/<model>/<source>/, dashboard).
 # Migration (IMP-012): flip one entry per step, old data/tickers untouched.
-#   step 2: eia_historical -> ("eia", "tickers"), "px"  (done)
 #   step 4: live           -> ("finzdata", "tickers"), "px"  (done)
 # Prices tree, step 1 (21-12-2026): copies in data/prices/{live,historical}; old
 # data/finzdata/tickers and data/barchart/tickers untouched (delete by hand later).
 PRICE_SOURCES = {
     "live": {"root": ("prices", "live"), "px": "px"},                  # finzdata, prices step 1
     "historical": {"root": ("prices", "historical"), "px": "px"},      # Barchart history, prices step 1
-    "eia_historical": {"root": ("eia", "tickers"), "px": "px"},          # migrated 21-12-2026
     "barchart": {"root": ("prices", "historical"), "px": "px"},        # alias of historical until step 4
 }
 DEFAULT_SOURCE = "live"

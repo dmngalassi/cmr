@@ -1,3 +1,4 @@
+# ARCHIVE (v0): reference only, not run by any runner. See strategies/STRATEGIES.md, section 1.
 """Inventory (fundamental) signals from EIA weekly stocks (WPSR).
 
 Two families, both on radj M1 of the mapped ticker:

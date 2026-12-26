@@ -21,7 +21,7 @@ BOOKS_TO_RUN = []  # empty since the clean restart (26-12-2026)
 def run_books(
     books: str | list[str] | None = None,
     variants: list[str] | None = None,
-    source: str = "eia_historical",
+    source: str = "live",
     save: bool = True,
     compare: bool = True,
 ):

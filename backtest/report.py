@@ -3,7 +3,7 @@
 Reads  data/sst/<source>/<T>/<strategy>/<param_set>/{pnl,trades}/<dataset>.parquet
 Writes data/sst/<source>/_reports/<strategy>/<param_set>/report.parquet
 
-OOS guard (STRATEGIES.md 1.8): OOS rows are computed only with
+OOS guard (STRATEGIES.md, IS/OOS discipline): OOS rows are computed only with
 reveal_oos=True for ONE named param_set; that writes oos_revealed.yaml in
 each ticker folder of the set, which freezes its params from then on.
 """
@@ -165,9 +165,9 @@ def _report_param_set(strategy, param_set, source, group_by, reveal_oos) -> pd.D
 
 
 def run_report(
-    strategy: str = "r2v",
+    strategy: str = "carry",
     param_set: str | None = None,
-    source: str = "eia_historical",
+    source: str = "live",
     group_by: list[str] | None = None,
     reveal_oos: bool = False,
 ) -> pd.DataFrame:

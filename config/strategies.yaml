@@ -40,10 +40,9 @@ global:
 #   exit: {sl_var: ..., tp_var: ..., max_hold: ..., exit_on_flip: true|false}
 #   sl_var / tp_var = multiples of the entry VaR, max_hold = trading days.
 
-# Clean restart 26-12-2026. Old sets: git history (f1458de) and
-# data/_archive/strategies_2026-12-26/config/.
+# v1, restart of 26-12-2026 (strategies/STRATEGIES.md). Old sets: strategies/v0/config/.
 strategies:
-  # Carry (strategies/carry.py): one-month carry / VaR. Grid frozen 26-12-2026 before any run.
+  # Carry (strategies/v1/carry.py): one-month carry / VaR. Grid frozen 26-12-2026 before any run.
   # Names: <trade>_<threshold>_v<VaR window>[_stk]
   #   m2 = hold M2 on M1-M2 | m26 = hold M2-M6 on (M1-M5)-(M2-M6)
   #   fix = ratio beyond +-1 | q = beyond its 90-day quartiles, with the right sign

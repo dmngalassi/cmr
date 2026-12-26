@@ -23,7 +23,7 @@ from utils.paths import get_config_root
 
 
 CTA_TICKERS = [("CL", "WTI"), ("B", "Brent"), ("RB", "RBOB"), ("HO", "ULSD")]
-SOURCES = ["live", "eia_historical"]   # live = default; eia_historical kept for comparison until retired
+SOURCE = "live"
 UNITS = ["pos", "lots", "% OI"]
 INDEX_KINDS = {"rank": "rank_index", "p97": "p97_index"}   # MODELS.md §1.9; both read with ±80, first = default
 CROWDED = 80                       # |index| ≥ 80 = crowded (MODELS.md §1.3)
@@ -436,15 +436,12 @@ def _chart_share_oi(view, k, title, asof, color="#1f77b4"):
 
 def render_cta_controls() -> tuple[str, str | None, str]:
     """Page-level price tree, combo and index definition. Returns (source, combo, index_kind)."""
-    source_col, combo_col, index_col = st.columns([1, 1, 1])
+    source = SOURCE
+    combo_col, index_col = st.columns(2)
     with index_col:
         kind = st.radio("Index", list(INDEX_KINDS), index=0, horizontal=True, key="cta_index_kind",
                         help="p97: pos as % of the 97th percentile of |pos| over 1y (size, uncapped). "
                              "rank: percentile of |pos| over 1y (−100…+100). Crowded = ±80 for both.")
-    with source_col:
-        source = st.radio("Price tree", SOURCES, index=0, horizontal=True, key="cta_source",
-                          help="live = Barchart 2014 to 18-12-2026 + finzdata after, M1-M18. "
-                               "eia_historical = legacy EIA M1-M4, ends 05-04-2024, kept for comparison until retired.")
     combos = sorted(set().union(*(list_cta_combos(source, t) for t, _ in CTA_TICKERS)))
     if not combos:
         st.info(f"No CTA outputs under data/models/cta/{source}/ yet. "

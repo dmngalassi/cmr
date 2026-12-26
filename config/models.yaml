@@ -1,7 +1,7 @@
 # Market-state models (see models/MODELS.md). Params fixed a priori; change only with a new MODELS.md entry.
 
 cta:
-  source: live     # price tree: eia_historical | live
+  source: live     # price tree (utils/paths.py PRICE_SOURCES)
   tickers: [CL, HO, RB, B]        # crude, heating oil, RBOB, Brent
   dataset: outright
   mseries: 1                      # radj M1

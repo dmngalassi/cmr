@@ -18,7 +18,7 @@ import yaml
 
 from backtest.io import load_px, var_floor
 from calculators.roll_adjust import ROLL_BUSINESS_DAYS_BEFORE_LTD
-from strategies.inventory import load_weekly_stocks, seasonal_base, stamp_on_trading_days
+from strategies.v1.stocks import load_weekly_stocks, seasonal_base, stamp_on_trading_days
 from utils.paths import get_config_root
 
 

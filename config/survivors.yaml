@@ -8,7 +8,7 @@
 # Add / remove entries only with a STRATEGIES.md note (date, why).
 
 # Clean restart 26-12-2026. Old entries in git and data/_archive/strategies_2026-12-26/config/.
-# Carry M2 quartiles (strategies/CARRY.md): VaR 30/60/90 are ONE strategy per ticker, not three.
+# Carry M2 quartiles (strategies/v1/reports/CARRY.md): VaR 30/60/90 are ONE strategy per ticker, not three.
 # Each window gets 1/3 of the ticker's risk budget. VaR10, CL and RB dropped.
 survivors:
   - {strategy: carry, param_set: m2_q_v30, tickers: [HO], status: candidate, since: 26-12-2026, ref: "CARRY.md", note: "1/3 of HO risk; HO 30/60/90 together: IS 0.94, OOS 1.08"}

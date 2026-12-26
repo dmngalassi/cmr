@@ -249,9 +249,9 @@ def _close(pos: dict, exit_date, reason: str) -> dict:
 
 
 def run_backtest(
-    strategy: str = "r2v",
-    param_set: str = "fast10",
-    source: str = "eia_historical",
+    strategy: str = "carry",
+    param_set: str = "m2_q_v60",
+    source: str = "live",
     tickers: list[str] | None = None,
 ):
     """Backtest saved signals for one strategy/param_set.

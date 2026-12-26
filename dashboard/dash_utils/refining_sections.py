@@ -643,7 +643,7 @@ def render_refining_eia_check(setup: Setup):
     try:
         flows = _refining_inputs()
     except FileNotFoundError:
-        st.info("EIA weekly files are missing. Run `python -m runners.run_snd_pipeline`.")
+        st.info("EIA weekly files are missing. Run `python -m runners.run_daily --only eia_weekly_balance,eia_weekly_detailed_balance --force`.")
         return
     gross = to_series(flows["runs"], "runs_gross_inputs")
     yields = {product: ratio_series(_yield_numerator(product, flows), gross, window=YIELD_WINDOW)

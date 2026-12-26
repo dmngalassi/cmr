@@ -3,7 +3,7 @@
 Reads backtest outputs under data/sst/<source>/<T>/<strategy>/<param_set>/
 (signals, pnl, trades, params.yaml) and the radj price of the traded series.
 OOS rows are hidden unless the param_set has oos_revealed.yaml (written by
-the report with reveal_oos=True): see strategies/STRATEGIES.md, 1.8.
+the report with reveal_oos=True): see strategies/STRATEGIES.md.
 Default view = survivors only (config/survivors.yaml), sample ALL; the
 "Show all strategies" toggle lists every run (OOS guard unchanged).
 """

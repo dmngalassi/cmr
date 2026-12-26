@@ -1,0 +1,391 @@
+# ARCHIVE (v0): copy of config/strategies.yaml before the restart of 26-12-2026. Not read by any code.
+# Systematic strategies: signals -> backtest -> report.
+# Framework and rules: strategies/STRATEGIES.md, .claude/rules/trading.md
+# Iterate freely on IS. Once OOS is revealed for a param_set (report),
+# it is frozen: changes go into a new param_set name (the runner refuses).
+
+global:
+  # 1-day VaR budget per trade, per dataset. ts12 sized from liquidity:
+  # ~cap x typical spread VaR (250 lots x 0.10 x 1,000 bbl ~ $25k).
+  budget_var_usd: {outright: 100000, ts12: 25000}
+  # Contract size in the price's uom (config/futures.yaml): CL USD/bbl x 1,000 bbl;
+  # RB/HO USD/gal x 42,000 gal; cracks are built in USD/bbl (legs x42) -> 1,000 bbl.
+  contract_size: {CL: 1000, RB: 42000, HO: 42000, RB_CL: 1000, HO_CL: 1000}
+  var_parameter: var60          # px/<source>/var/<var_parameter>/<dataset>.parquet
+  sample_split:
+    is_end: 31-12-2021          # valuedate/entry_date <= is_end -> IS, else OOS
+  # Cost per side of one outright lot, in the price's uom = 1 tick:
+  # CL 0.01 USD/bbl ($10); RB/HO 0.0001 USD/gal ($4.20);
+  # cracks 0.01 USD/bbl ($10) = CME listed crack tick (16-12-2026, was 0.0142 = two legs).
+  cost_per_side: {CL: 0.01, RB: 0.0001, HO: 0.0001, RB_CL: 0.01, HO_CL: 0.01}
+  legs_per_dataset: {outright: 1, ts12: 2}   # calendar spread = 2x the outright cost
+  # Tradability filter (16-12-2026): skip an entry / re-entry when the round-trip
+  # cost (2 x cost_per_side x legs) / VaR_eff(t-1) > max_cost_pct_var. Open
+  # positions and same-day rolls are never blocked. null = off.
+  max_cost_pct_var: 0.05
+  # VaR floor = 5 ticks of the traded instrument (measurement argument: VaR60 is
+  # ~the 3rd-worst of 60 whole-tick moves; below ~5 ticks 1 day changes it by >20%).
+  # VaR_eff = max(VaR60, floor) in the r2v denominator, sizing and TP/SL.
+  var_floor:
+    ts12: {CL: 0.05, RB: 0.0005, HO: 0.0005, RB_CL: 0.05, HO_CL: 0.05}
+  # Liquidity cap on lots per trade (desk estimate, all datasets).
+  max_lots: {CL: 1000, RB: 500, HO: 500, RB_CL: 250, HO_CL: 250}
+
+# Roll: by default (roll_mode: exit) positions close on the roll (radj matkey
+# change), re-entry from the next settle if the signal is still on (r2v).
+# roll_mode: same_day carries the position into the new contract (tf/mom/mr).
+exit_profiles:
+  fast:  {sl_var: 1.5, tp_var: 1.5,  max_hold: 10, exit_on_flip: false}
+  swing: {sl_var: 3.0, tp_var: 3.0,  max_hold: null, exit_on_flip: false}   # hold until roll
+  trend: {sl_var: 3.0, tp_var: null, max_hold: null, exit_on_flip: true}
+
+strategies:
+  r2v:
+    param_sets:
+      fast10:
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
+        dataset: outright
+        x: [1]                  # r2v_x = (Mx - Mx+1) / VaR(Mx+1); trade Mx+1
+        threshold_mode: fixed
+        threshold: 1.0
+        exit_profile: fast
+      fast10_p80:
+        tickers: [CL, HO, HO_CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct   # long >= trailing p80 and > 0; short <= p20 and < 0
+        pct: 0.8
+        window: 252                   # trailing observations (~1y), incl. t
+        exit_profile: fast
+      swing:
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: fixed
+        threshold: 1.0
+        exit_profile: swing           # 3 VaR TP/SL, no max hold: until roll
+      swing_p80:
+        tickers: [CL, HO, HO_CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: swing
+      trend_p80:                      # added 15-12-2026 before OOS reveal; same entry as swing_p80
+        tickers: [CL, HO]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: trend           # 3 VaR SL, no TP, exit when signal != side (incl. back to 0), else until roll
+      fast10_p80_bo:
+        tickers: [RB, RB_CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # No signal while holding these delivery months (Mx+1 matkey month):
+        # RBOB grade switch inside M1-M2: Mar/Apr (winter->summer), Sep/Oct (summer->winter).
+        blackout_months: {RB: [4, 10], RB_CL: [4, 10]}
+        exit_profile: fast
+      swing_p80_bo:
+        tickers: [RB, RB_CL]
+        dataset: outright
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # No signal while holding these delivery months (Mx+1 matkey month):
+        # RBOB grade switch inside M1-M2: Mar/Apr (winter->summer), Sep/Oct (summer->winter).
+        blackout_months: {RB: [4, 10], RB_CL: [4, 10]}
+        exit_profile: swing
+      # --- ts12: r2v = fly (M1-2*M2+M3) / VaR_eff(M2-M3); trade ts12 M2 (M2-M3)
+      fast10_ts12:
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: fixed
+        threshold: 1.0
+        exit_profile: fast
+      swing_ts12:
+        tickers: [CL, RB, HO, RB_CL, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: fixed
+        threshold: 1.0
+        exit_profile: swing
+      fast10_p80_ts12:
+        tickers: [CL, HO, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: fast
+      swing_p80_ts12:
+        tickers: [CL, HO, HO_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        exit_profile: swing
+      fast10_p80_bo_ts12:
+        tickers: [RB, RB_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # RVP kink in either leg pair of the fly: held near leg Mar/Apr/Sep/Oct
+        blackout_months: {RB: [3, 4, 9, 10], RB_CL: [3, 4, 9, 10]}
+        exit_profile: fast
+      swing_p80_bo_ts12:
+        tickers: [RB, RB_CL]
+        dataset: ts12
+        x: [1]
+        threshold_mode: rolling_pct
+        pct: 0.8
+        window: 252
+        # RVP kink in either leg pair of the fly: held near leg Mar/Apr/Sep/Oct
+        blackout_months: {RB: [3, 4, 9, 10], RB_CL: [3, 4, 9, 10]}
+        exit_profile: swing
+
+  # --- Indicator strategies (16-12-2026). All on radj M1, textbook parameters
+  # fixed a priori (not tuned). roll_mode same_day = calendar roll, the position
+  # is carried into the new contract (see backtest/engine.py).
+  tf:                                   # trend following, always in
+    param_sets:
+      sma_20_50:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: sma_cross               # long SMA20 > SMA50, short below
+        fast: 20
+        slow: 50
+        roll_mode: same_day
+        exit_profile: trend
+      px_sma50:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: px_sma                  # long radj > SMA50, short below
+        period: 50
+        roll_mode: same_day
+        exit_profile: trend
+      tsmom_60:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: tsmom                   # sign of the 60-day radj change
+        lookback: 60
+        roll_mode: same_day
+        exit_profile: trend
+
+  mom:                                  # momentum: strong / accelerating moves only
+    param_sets:
+      roc20_z:
+        tickers: [CL, HO, RB]
+        dataset: outright
+        mseries: [1]
+        signal: roc_z                   # z = 20d radj change / (VaR60 * sqrt(20))
+        lookback: 20
+        threshold: 1.0                  # long z > 1, short z < -1, else flat
+        roll_mode: same_day
+        exit_profile: fast
+      macd_hist:
+        tickers: [CL, HO, RB]
+        dataset: outright
+        mseries: [1]
+        signal: macd_cross              # event: histogram crosses 0
+        macd: macd12_26_9
+        roll_mode: same_day
+        exit_profile: fast
+
+  mr:                                   # mean reversion where economics pull back
+    param_sets:
+      rsi_30_70:
+        tickers: [HO_CL, RB_CL, CL]     # CL = control vs tf
+        dataset: outright
+        mseries: [1]
+        signal: rsi_band                # long RSI14 < 30, short RSI14 > 70
+        period: 14
+        lower: 30
+        upper: 70
+        roll_mode: same_day
+        exit_profile: fast
+      rsi_30_70_ts12:
+        tickers: [CL, HO]               # time spreads, bounded by storage
+        dataset: ts12
+        mseries: [1]
+        signal: rsi_band
+        period: 14
+        lower: 30
+        upper: 70
+        roll_mode: same_day
+        exit_profile: fast
+
+  # --- Seasonality (16-12-2026). EIA layers start 2015 (pre-2015 = export-ban
+  # WTI / heating-oil HO, a different market), so 4-year lookback: first signal
+  # 2019, IS = 2019-2021. Both thresholds fixed before any run.
+  seas:                                 # seasonal mean reversion
+    param_sets:
+      seas_10d_3of4:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: seasonal_rank           # 10d radj move vs same window in past 4 years
+        lookback: 10
+        years: 4
+        short_min: 3                    # beats >= 3 of 4 -> short (too strong)
+        long_max: 1                     # beats <= 1 of 4 -> long (too weak)
+        roll_mode: same_day
+        exit_profile: fast
+      seas_10d_3of4_ts12:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: ts12
+        mseries: [1]
+        signal: seasonal_rank
+        lookback: 10
+        years: 4
+        short_min: 3
+        long_max: 1
+        roll_mode: same_day
+        exit_profile: fast
+      seas_10d_4of4:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: outright
+        mseries: [1]
+        signal: seasonal_rank
+        lookback: 10
+        years: 4
+        short_min: 4                    # beats all 4 -> short
+        long_max: 0                     # beats none -> long
+        roll_mode: same_day
+        exit_profile: fast
+      seas_10d_4of4_ts12:
+        tickers: [CL, HO, RB, HO_CL, RB_CL]
+        dataset: ts12
+        mseries: [1]
+        signal: seasonal_rank
+        lookback: 10
+        years: 4
+        short_min: 4
+        long_max: 0
+        roll_mode: same_day
+        exit_profile: fast
+
+  # --- Inventory / fundamentals (16-12-2026). EIA weekly stocks (WPSR psw02,
+  # local history from 25-12-2009), radj M1. Low stocks / tighter than normal
+  # = long. 5y same-week base -> first values 2015; sd / percentile windows
+  # need >= 52 weeks -> live from ~2016, IS = 2016-2021. Thresholds fixed a
+  # priori (not tuned). entry release_day: signal stamped the trading day
+  # before the Wednesday release -> engine entry at the release-day settle
+  # (TAS); next_day = robustness variant. Series in the param_set name
+  # because CL has two (cush / crude). Rules: STRATEGIES.md 2.6.
+  inv_surp:                             # cumulative surprise vs 5y seasonal change, z-score
+    param_sets:
+      cush_s1:  {tickers: [CL], series: stocks_crude_commercial_cushing, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      cush_s4:  {tickers: [CL], series: stocks_crude_commercial_cushing, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      cush_s8:  {tickers: [CL], series: stocks_crude_commercial_cushing, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s1: {tickers: [CL], series: stocks_crude_commercial, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s4: {tickers: [CL], series: stocks_crude_commercial, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s8: {tickers: [CL], series: stocks_crude_commercial, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s1:  {tickers: [RB], series: stocks_gasoline_total, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s4:  {tickers: [RB], series: stocks_gasoline_total, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s8:  {tickers: [RB], series: stocks_gasoline_total, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s1:  {tickers: [HO], series: stocks_distillate, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4:  {tickers: [HO], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8:  {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      # "Tight and tightening" (16-12-2026, IS survivors only): surprise kept
+      # only when the level agrees. sign: dev_pct < 0 for longs / > 0 for shorts;
+      # pct: dev_pct beyond its rolling p20 / p80 (the inv_lvl bands).
+      crude_s4_tt:   {tickers: [CL], series: stocks_crude_commercial, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: sign, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      crude_s4_tt80: {tickers: [CL], series: stocks_crude_commercial, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4_tt:    {tickers: [HO], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: sign, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4_tt80:  {tickers: [HO], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8_tt:    {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: sign, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8_tt80:  {tickers: [HO], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, level_filter: pct, pct: 0.8, window: 156, min_periods: 52, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      # Crack versions (17-12-2026, composite thread): same signal, traded on the
+      # product crack (HO_CL / RB_CL) to strip crude beta. Grid = outright grid, fixed
+      # before running. HO_CL OOS partly seen (crack part of HO dist_s8 PnL); RB_CL clean.
+      dist_s1_crack: {tickers: [HO_CL], series: stocks_distillate, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s4_crack: {tickers: [HO_CL], series: stocks_distillate, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      dist_s8_crack: {tickers: [HO_CL], series: stocks_distillate, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s1_crack: {tickers: [RB_CL], series: stocks_gasoline_total, n: 1, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s4_crack: {tickers: [RB_CL], series: stocks_gasoline_total, n: 4, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      gaso_s8_crack: {tickers: [RB_CL], series: stocks_gasoline_total, n: 8, threshold: 1.0, sd_window: 156, sd_min: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+
+  inv_lvl:                              # stocks vs 5y same-week average (dev_pct), rolling p20/p80
+    param_sets:
+      cush_p80:  {tickers: [CL], series: stocks_crude_commercial_cushing, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+      crude_p80: {tickers: [CL], series: stocks_crude_commercial, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+      gaso_p80:  {tickers: [RB], series: stocks_gasoline_total, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+      dist_p80:  {tickers: [HO], series: stocks_distillate, pct: 0.8, window: 156, min_periods: 52, base_years: 5, entry: release_day, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+
+  # --- CTA crowding (17-12-2026). Index from models/cta.py (MODELS.md §1),
+  # combo vol60_lag1_sigL, file data/models/cta/<source>/<T>/<combo>/index.parquet.
+  # Contrarian on CTA crowding, radj M1 outright. Index starts 06-04-2017 ->
+  # IS = Apr-2017..2021. Grid fixed a priori (owner 17-12-2026): 2 entries x
+  # 2 indices x 2 exits, threshold 80 not swept. Index chosen on IS only.
+  #   entry touch : short while index >= +80, long while <= -80 (state)
+  #   entry unwind: short on the first close back below +80 after >= +80,
+  #                 long on the first close back above -80 after <= -80 (event)
+  # Candidates with value on IS (17-12-2026, STRATEGIES.md 2.7b-d), all designed
+  # after the family's OOS reveal -> live tracking decides:
+  #   cross50_rank_fast (plateau 30-70), cross50_rank_swing (peak at 50),
+  #   sign_trend (tail-driven), persist4of5_swing, persist7of10_swing.
+  # Rejected / record only: touch80_*, unwind80_* (OOS revealed), band50_90_*,
+  # flow0_z1_fast, flowpast3_z1_fast, persist3of3_*, persist*_fast.
+  cta:
+    param_sets:
+      touch80_rank_fast:   {tickers: [CL, HO, RB], index: rank_index, entry: touch,  threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      touch80_rank_swing:  {tickers: [CL, HO, RB], index: rank_index, entry: touch,  threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      touch80_p97_fast:    {tickers: [CL, HO, RB], index: p97_index,  entry: touch,  threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      touch80_p97_swing:   {tickers: [CL, HO, RB], index: p97_index,  entry: touch,  threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      unwind80_rank_fast:  {tickers: [CL, HO, RB], index: rank_index, entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      unwind80_rank_swing: {tickers: [CL, HO, RB], index: rank_index, entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      unwind80_p97_fast:   {tickers: [CL, HO, RB], index: p97_index,  entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      unwind80_p97_swing:  {tickers: [CL, HO, RB], index: p97_index,  entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      # Band trend (17-12-2026, owner): enter on the cross through +-50, exit at +-90
+      # or TP / SL / MAXHOLD; no exit when back below 50; re-arm only on a fresh
+      # cross. signal = entry event, hold = state (engine FLIP on hold).
+      # Designed AFTER the 2022-24 reveal of this family -> OOS not clean (STRATEGIES 2.7).
+      band50_90_rank_fast:  {tickers: [CL, HO, RB], index: rank_index, entry: band, enter: 50, exit_at: 90, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      band50_90_rank_swing: {tickers: [CL, HO, RB], index: rank_index, entry: band, enter: 50, exit_at: 90, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      # CTA crack gap (17-12-2026, composite thread, STRATEGIES 2.7g): index = rank_<product> - rank_CL,
+      # re-ranked to -100..+100 (signals.load_cta_gap_index). Same grid as touch80/unwind80, fixed a priori.
+      # Warm-up -> IS = Apr-2018..2021. Pre-check: RB_CL monotonic fade, HO_CL flat (run for the record).
+      touch80_gap_fast:     {tickers: [RB_CL, HO_CL], index: rank_gap, entry: touch, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      touch80_gap_swing:    {tickers: [RB_CL, HO_CL], index: rank_gap, entry: touch, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      unwind80_gap_fast:    {tickers: [RB_CL, HO_CL], index: rank_gap, entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      unwind80_gap_swing:   {tickers: [RB_CL, HO_CL], index: rank_gap, entry: unwind, threshold: 80, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      # Cross variant (owner, 17-12-2026, before any band run on the owner's side):
+      # enter on the +-50 cross, exit when the index falls back through +-50
+      # (45 -> 50 enter, 47 exit) or TP / SL / MAXHOLD; no +-90 exit.
+      cross50_rank_fast:    {tickers: [CL, HO, RB], index: rank_index, entry: band, enter: 50, exit_at: null, exit_back: true, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      cross50_rank_swing:   {tickers: [CL, HO, RB], index: rank_index, entry: band, enter: 50, exit_at: null, exit_back: true, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      # Flow (owner, 17-12-2026): trade with CTA flow when |z| > 1, z = flow / trailing
+      # 252d std (no look-ahead). flow ladder0 = ladder k = 0 dpos (what CTAs must
+      # trade tomorrow at an unchanged settle, known tonight); flow past = pos_t -
+      # pos_{t-3} (control: ~ momentum). State signal, fast exit. Designed after
+      # the family's OOS reveal -> OOS not clean (STRATEGIES 2.7).
+      flow0_z1_fast:     {tickers: [CL, HO, RB], entry: flow, flow: ladder0, z: 1.0, window: 252, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      flowpast3_z1_fast: {tickers: [CL, HO, RB], entry: flow, flow: past, lookback: 3, z: 1.0, window: 252, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      # CTA sign trend (17-12-2026): long while rank > 0, short while < 0, always in,
+      # trend exit (3 VaR SL, no TP, exit on flip). = our own blended CTA trend signal.
+      sign_trend:         {tickers: [CL, HO, RB], index: rank_index, entry: sign, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: trend}
+      # Persistence (owner, 17-12-2026): CTAs keep adding on their side. Long when
+      # dpos > 0 on >= k of the last n days and pos > 0 (no short covering); short
+      # mirror. Entry event on off -> on; exits = profile only. (n, k) fixed a
+      # priori: 3/3 strict, 4/5 one week, 7/10 two weeks -> look for a plateau.
+      # Designed after the family's OOS reveal -> OOS not clean (STRATEGIES 2.7).
+      persist3of3_fast:   {tickers: [CL, HO, RB], entry: persist, n: 3,  k: 3, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      persist3of3_swing:  {tickers: [CL, HO, RB], entry: persist, n: 3,  k: 3, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      persist4of5_fast:   {tickers: [CL, HO, RB], entry: persist, n: 5,  k: 4, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      persist4of5_swing:  {tickers: [CL, HO, RB], entry: persist, n: 5,  k: 4, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
+      persist7of10_fast:  {tickers: [CL, HO, RB], entry: persist, n: 10, k: 7, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: fast}
+      persist7of10_swing: {tickers: [CL, HO, RB], entry: persist, n: 10, k: 7, combo: vol60_lag1_sigL, dataset: outright, mseries: [1], roll_mode: same_day, exit_profile: swing}
