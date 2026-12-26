@@ -6,18 +6,18 @@
 global:
   # 1-day VaR budget per trade, per dataset. ts12 sized from liquidity:
   # ~cap x typical spread VaR (250 lots x 0.10 x 1,000 bbl ~ $25k).
-  budget_var_usd: {outright: 100000, ts12: 25000}
+  budget_var_usd: {outright: 100000, ts12: 25000, ts26: 25000}
   # Contract size in the price's uom (config/futures.yaml): CL USD/bbl x 1,000 bbl;
   # RB/HO USD/gal x 42,000 gal; cracks are built in USD/bbl (legs x42) -> 1,000 bbl.
-  contract_size: {CL: 1000, RB: 42000, HO: 42000, RB_CL: 1000, HO_CL: 1000}
+  contract_size: {CL: 1000, B: 1000, RB: 42000, HO: 42000, RB_CL: 1000, HO_CL: 1000}
   var_parameter: var60          # px/<source>/var/<var_parameter>/<dataset>.parquet
   sample_split:
-    is_end: 31-12-2021          # valuedate/entry_date <= is_end -> IS, else OOS
+    is_end: 31-12-2022          # valuedate/entry_date <= is_end -> IS, else OOS
   # Cost per side of one outright lot, in the price's uom = 1 tick:
   # CL 0.01 USD/bbl ($10); RB/HO 0.0001 USD/gal ($4.20);
   # cracks 0.01 USD/bbl ($10) = CME listed crack tick (16-12-2026, was 0.0142 = two legs).
-  cost_per_side: {CL: 0.01, RB: 0.0001, HO: 0.0001, RB_CL: 0.01, HO_CL: 0.01}
-  legs_per_dataset: {outright: 1, ts12: 2}   # calendar spread = 2x the outright cost
+  cost_per_side: {CL: 0.01, B: 0.01, RB: 0.0001, HO: 0.0001, RB_CL: 0.01, HO_CL: 0.01}
+  legs_per_dataset: {outright: 1, ts12: 2, ts26: 2}   # calendar spread = 2x the outright cost
   # Tradability filter (16-12-2026): skip an entry / re-entry when the round-trip
   # cost (2 x cost_per_side x legs) / VaR_eff(t-1) > max_cost_pct_var. Open
   # positions and same-day rolls are never blocked. null = off.
@@ -26,9 +26,10 @@ global:
   # ~the 3rd-worst of 60 whole-tick moves; below ~5 ticks 1 day changes it by >20%).
   # VaR_eff = max(VaR60, floor) in the r2v denominator, sizing and TP/SL.
   var_floor:
-    ts12: {CL: 0.05, RB: 0.0005, HO: 0.0005, RB_CL: 0.05, HO_CL: 0.05}
+    ts12: {CL: 0.05, B: 0.05, RB: 0.0005, HO: 0.0005, RB_CL: 0.05, HO_CL: 0.05}
+    ts26: {CL: 0.05, B: 0.05, RB: 0.0005, HO: 0.0005}
   # Liquidity cap on lots per trade (desk estimate, all datasets).
-  max_lots: {CL: 1000, RB: 500, HO: 500, RB_CL: 250, HO_CL: 250}
+  max_lots: {CL: 1000, B: 1000, RB: 500, HO: 500, RB_CL: 250, HO_CL: 250}
 
 # Roll: by default (roll_mode: exit) positions close on the roll (radj matkey
 # change), re-entry from the next settle if the signal is still on (r2v).
@@ -39,6 +40,56 @@ global:
 #   exit: {sl_var: ..., tp_var: ..., max_hold: ..., exit_on_flip: true|false}
 #   sl_var / tp_var = multiples of the entry VaR, max_hold = trading days.
 
-# Clean restart 26-12-2026: no strategies defined yet. Old sets: git history (f1458de)
-# and data/_archive/strategies_2026-12-26/config/.
-strategies: {}
+# Clean restart 26-12-2026. Old sets: git history (f1458de) and
+# data/_archive/strategies_2026-12-26/config/.
+strategies:
+  # Carry (strategies/carry.py): one-month carry / VaR. Grid frozen 26-12-2026 before any run.
+  # Names: <trade>_<threshold>_v<VaR window>[_stk]
+  #   m2 = hold M2 on M1-M2 | m26 = hold M2-M6 on (M1-M5)-(M2-M6)
+  #   fix = ratio beyond +-1 | q = beyond its 90-day quartiles, with the right sign
+  #   stk = only if stocks moved the same way vs the seasonal norm (no B: US stocks only)
+  carry:
+    stocks: &stocks                 # EIA weekly series per ticker (data/eia/weekly/detailed)
+      CL: stocks_crude_commercial_cushing
+      HO: stocks_distillate
+      RB: stocks_gasoline_total
+    param_sets:
+      m2_fix_v10: &carry
+        dataset: outright
+        var_parameter: var10
+        tickers: [CL, B, HO, RB]
+        no_entry_days: 5            # weekdays before the roll without new entries
+        threshold_mode: fixed
+        threshold: 1.0
+        exit: {sl_var: 1.5, tp_var: 1.5, max_hold: null, exit_on_flip: false}
+      m2_fix_v30: {<<: *carry, var_parameter: var30}
+      m2_fix_v60: {<<: *carry, var_parameter: var60}
+      m2_fix_v90: {<<: *carry, var_parameter: var90}
+      m2_fix_v10_stk: {<<: *carry, var_parameter: var10, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m2_fix_v30_stk: {<<: *carry, var_parameter: var30, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m2_fix_v60_stk: {<<: *carry, var_parameter: var60, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m2_fix_v90_stk: {<<: *carry, var_parameter: var90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m2_q_v10: {<<: *carry, var_parameter: var10, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m2_q_v30: {<<: *carry, var_parameter: var30, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m2_q_v60: {<<: *carry, var_parameter: var60, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m2_q_v90: {<<: *carry, var_parameter: var90, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m2_q_v10_stk: {<<: *carry, var_parameter: var10, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m2_q_v30_stk: {<<: *carry, var_parameter: var30, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m2_q_v60_stk: {<<: *carry, var_parameter: var60, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m2_q_v90_stk: {<<: *carry, var_parameter: var90, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_fix_v10: {<<: *carry, dataset: ts26, var_parameter: var10}
+      m26_fix_v30: {<<: *carry, dataset: ts26, var_parameter: var30}
+      m26_fix_v60: {<<: *carry, dataset: ts26, var_parameter: var60}
+      m26_fix_v90: {<<: *carry, dataset: ts26, var_parameter: var90}
+      m26_fix_v10_stk: {<<: *carry, dataset: ts26, var_parameter: var10, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_fix_v30_stk: {<<: *carry, dataset: ts26, var_parameter: var30, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_fix_v60_stk: {<<: *carry, dataset: ts26, var_parameter: var60, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_fix_v90_stk: {<<: *carry, dataset: ts26, var_parameter: var90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_q_v10: {<<: *carry, dataset: ts26, var_parameter: var10, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m26_q_v30: {<<: *carry, dataset: ts26, var_parameter: var30, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m26_q_v60: {<<: *carry, dataset: ts26, var_parameter: var60, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m26_q_v90: {<<: *carry, dataset: ts26, var_parameter: var90, threshold_mode: rolling_pct, pct: 0.75, window: 90}
+      m26_q_v10_stk: {<<: *carry, dataset: ts26, var_parameter: var10, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_q_v30_stk: {<<: *carry, dataset: ts26, var_parameter: var30, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_q_v60_stk: {<<: *carry, dataset: ts26, var_parameter: var60, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+      m26_q_v90_stk: {<<: *carry, dataset: ts26, var_parameter: var90, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}

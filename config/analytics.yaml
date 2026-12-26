@@ -7,7 +7,7 @@ metrics:
 
   historical_var:
     source_layer: radj
-    windows: [10, 60, 90]   # rolling windows, trading days; first = dashboard default
+    windows: [10, 30, 60, 90]   # rolling windows, trading days; first = dashboard default
     roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
     datasets: [outright, ts12, ts14, ts26]
 

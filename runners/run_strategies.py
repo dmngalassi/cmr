@@ -16,14 +16,13 @@ from strategies.signals import run_signals
  
  
 # Strategy families run by default (names = blocks in config/strategies.yaml).
-# Empty since the clean restart (26-12-2026): add a family here once it is in the yaml.
-STRATEGIES_TO_RUN = []
+STRATEGIES_TO_RUN = ["carry"]
  
  
 def run_strategies(
     strategies: str | list[str] | None = None,
     param_set: str | None = None,
-    source: str = "eia_historical",
+    source: str = "live",
     tickers: list[str] | None = None,
     report: bool = True,
 ):

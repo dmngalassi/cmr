@@ -48,10 +48,15 @@ def resolve_params(strategy: str, param_set: str) -> dict:
             f"{sorted(EXIT_KEYS)} (null = off), got {sorted(exit_rules)}."
         )
 
+    # A param_set can use its own VaR window (signal, size and TP/SL).
+    global_params = dict(config["global"])
+    if "var_parameter" in set_params:
+        global_params["var_parameter"] = set_params["var_parameter"]
+
     return {
         "strategy": strategy,
         "param_set": param_set,
-        "global": config["global"],
+        "global": global_params,
         "exit": dict(exit_rules),
         "params": {key: value for key, value in set_params.items() if key != "exit"},
     }

@@ -1,6 +1,6 @@
 """Signal generation: what position do we want at the close of day t?
 
-Strategies: r2v (roll-to-VaR carry), tf (trend), mom (momentum), mr (mean
+Strategies: carry (strategies/carry.py), r2v (roll-to-VaR carry), tf (trend), mom (momentum), mr (mean
 reversion), seas (seasonal), inv_surp / inv_lvl (EIA weekly stocks, see
 strategies/inventory.py), cta (contrarian on the CTA crowding index,
 models/cta.py). Signals are NOT lagged here. The one-day execution lag lives only in
@@ -20,6 +20,7 @@ from backtest.io import (
     sst_dir,
     write_params_snapshot,
 )
+from strategies.carry import build_carry
 from strategies.inventory import WEEKLY_COLUMNS, build_inventory
 from models.cta import _signed_pct_index, load_cta_config
 from utils.paths import get_data_root
@@ -632,6 +633,7 @@ def _build_cta(ticker: str, source: str, params: dict) -> pd.DataFrame:
 
 # strategy name -> builder(ticker, source, params) -> signal frame
 SIGNAL_BUILDERS = {
+    "carry": build_carry,
     "r2v": _build_r2v,
     "tf": _build_indicator,
     "mom": _build_indicator,
