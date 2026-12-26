@@ -1,4 +1,4 @@
-"""EIA weekly stocks (WPSR) helpers: load a series, seasonal norm, release dates.
+"""EIA weekly (WPSR) helpers: load a series, seasonal norm, release dates.
 
 Release date = week ending (Friday) + 5 days (Wednesday), +1 day for each US federal holiday from
 Monday to Wednesday of that week. Approximate for a few Christmas / New Year weeks.
@@ -11,20 +11,38 @@ from pandas.tseries.holiday import USFederalHolidayCalendar
 from utils.paths import get_data_root
 
 
-def load_weekly_stocks(name: str) -> pd.Series:
-    """Weekly stocks (kb) for one node of data/eia/weekly/detailed/stocks.parquet."""
-    path = get_data_root() / "eia" / "weekly" / "detailed" / "stocks.parquet"
+def load_weekly(table: str, name: str) -> pd.Series:
+    """One weekly series of data/eia/weekly/detailed/<table>.parquet, by week ending."""
+    path = get_data_root() / "eia" / "weekly" / "detailed" / f"{table}.parquet"
     data = pd.read_parquet(path, columns=["valuedate", "name", "value"])
     data = data[data["name"] == name]
     if data.empty:
-        raise KeyError(f"No stocks series '{name}' in {path}")
+        raise KeyError(f"No weekly series '{name}' in {path}")
     series = (
-        data.assign(valuedate=pd.to_datetime(data["valuedate"]))
+        data.assign(valuedate=pd.to_datetime(data["valuedate"], format="%d-%m-%Y"))
         .set_index("valuedate")["value"]
         .astype(float)
         .sort_index()
     )
     return series[~series.index.duplicated(keep="last")]
+
+
+def load_weekly_stocks(name: str) -> pd.Series:
+    """Weekly stocks (kb) for one node of data/eia/weekly/detailed/stocks.parquet."""
+    return load_weekly("stocks", name)
+
+
+def seasonal_median(series: pd.Series, years: int = 5) -> pd.Series:
+    """Median of the same week in the previous `years` years (nearest week, no look-ahead).
+
+    NaN unless all the past years exist. Median, not mean: one abnormal year (2020) does not move it.
+    """
+    past = [
+        series.reindex(series.index - pd.DateOffset(years=k), method="nearest",
+                       tolerance=pd.Timedelta(days=3)).to_numpy()
+        for k in range(1, years + 1)
+    ]
+    return pd.DataFrame(np.vstack(past).T, index=series.index).median(axis=1, skipna=False)
 
 
 def release_dates(weeks: pd.DatetimeIndex) -> pd.DatetimeIndex:

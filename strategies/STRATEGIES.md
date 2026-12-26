@@ -34,7 +34,8 @@ strategies/
     book.py             portfolio book (config/book.yaml)
     v1/                 current strategies
         carry.py        carry signals
-        stocks.py       EIA weekly stocks: seasonal norm, release dates
+        cover.py        days of cover signals on cracks
+        stocks.py       EIA weekly series: seasonal norm, release dates
         reports/        one .md per strategy: idea, frozen rules, results, decision
     v0/                 archive
 ```
@@ -42,6 +43,7 @@ strategies/
 | Strategy | Code | Report | Survivors (`config/survivors.yaml`) |
 |---|---|---|---|
 | `carry` | `v1/carry.py` | `v1/reports/CARRY.md` | HO (candidate), B (tracking) |
+| `cover` | `v1/cover.py` | `v1/reports/COVER.md` | none, rejected in-sample (26-12-2026) |
 
 **Add a strategy:** report in `v1/reports/` with the frozen rules, builder in `v1/`, one line in
 `signals.py`, a block in `config/strategies.yaml`, then its name in `runners/run_strategies.py`.
@@ -79,6 +81,7 @@ Outputs: `data/sst/<source>/<T>/<strategy>/<param_set>/{signals,pnl,trades}/<dat
 - ROLL: the trade closes when the held contract changes, 3 weekdays before the last trade date of the front.
   With `roll_mode: same_day` the position is rolled instead.
 - No entry on the day of an exit. From the next settle we go back in if the signal is still on.
+- If the signals carry a `report` column (`cover`), after an SL we wait for the next report.
 
 ### IS / OOS discipline
 - IS up to 31-12-2022, OOS 2023 to 24-12-2026, paper trading from January 2027 (the only clean test).

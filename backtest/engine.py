@@ -13,6 +13,8 @@ Costs: cost_per_side * legs * contract_size * lots, on entry and on exit.
 Cost filter: an entry is skipped when 2 * cost_per_side * legs / VaR_eff >
 global max_cost_pct_var (round-trip cost as a share of the 1-day risk).
 No entry on the same day as an exit; re-entry from the next settle.
+Signals with a `report` column (id of the report in use): after an SL no new entry
+until the report changes.
 Roll (param_set roll_mode, default "exit"):
     "exit"     -> the trade closes when the held matkey changes (ROLL), re-entry
                   from the next settle if the signal is still on (r2v sets).
@@ -84,7 +86,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
     """Run the day-by-day state machine on one (ticker, dataset, mseries).
 
     series: sorted by _date with columns
-        _date, matkey, value (radj), var, signal, signal_value [, hold]
+        _date, matkey, value (radj), var, signal, signal_value [, hold] [, report]
     Returns (daily_rows, trade_rows, blocked_entry_days).
     """
     g = params["global"]
@@ -124,6 +126,9 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
     # (whatever exit_on_flip says), and no re-entry happens unless a new
     # entry event fires. Without `hold`, behaviour is unchanged.
     has_hold = "hold" in rows.columns
+    # Optional `report` column (e.g. cover): after an SL wait for the next report.
+    has_report = "report" in rows.columns
+    stopped_report = None      # report in use on the day of the last SL
     for i in range(1, len(rows)):
         prev, row = rows.iloc[i - 1], rows.iloc[i]
         chg = row["value"] - prev["value"]
@@ -169,11 +174,18 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
                 pos["cost"] += exit_cost
                 trades.append(_close(pos, row["_date"], reason))
                 last_exit_day, last_exit_side = i, pos["side"]
+                if has_report and reason == "SL":
+                    # Latest report published at this settle. With entry "release_day" the row of t
+                    # already carries the report of t+1, not published yet.
+                    same_day = params["params"].get("entry") == "release_day"
+                    stopped_report = prev["report"] if same_day else row["report"]
                 pos = None
 
         # 2. Flat (and not exited today): enter on yesterday's signal.
         elif last_exit_day != i:
             side = int(prev["signal"])
+            if has_report and prev["report"] == stopped_report:
+                side = 0                                 # stopped: wait for the next report
             var = prev["var"]
             floored = floor_var is not None and pd.notna(var) and var < floor_var
             if floored:
@@ -285,7 +297,7 @@ def run_backtest(
                     how="left",
                 )
                 .merge(sig[["_date", "signal", "signal_value"]
-                           + (["hold"] if "hold" in sig else [])], on="_date", how="left")
+                           + [c for c in ("hold", "report") if c in sig]], on="_date", how="left")
                 .sort_values("_date")
             )
             series["signal"] = series["signal"].fillna(0).astype(int)

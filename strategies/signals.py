@@ -4,7 +4,7 @@ Runs the builder of a strategy and saves its signals. The strategies live in str
 Signals are NOT lagged here: the one-day execution lag lives only in backtest/engine.py.
 
 To add a strategy: write a builder(ticker, source, params) in strategies/v1/ that returns
-_date, mseries, matkey, signal_value, signal (+ optional hold), then register it below.
+_date, mseries, matkey, signal_value, signal (+ optional hold, report), then register it below.
 """
 
 from backtest.io import (
@@ -15,6 +15,7 @@ from backtest.io import (
     write_params_snapshot,
 )
 from strategies.v1.carry import build_carry
+from strategies.v1.cover import build_cover
 
 
 SIGNAL_COLUMNS = [
@@ -32,6 +33,7 @@ SIGNAL_COLUMNS = [
 # strategy name (= block in config/strategies.yaml) -> builder
 SIGNAL_BUILDERS = {
     "carry": build_carry,
+    "cover": build_cover,
 }
 
 
@@ -64,7 +66,7 @@ def run_signals(
         signals = signals.sort_values(["_date", "mseries"])
 
         path = sst_dir(source, ticker, strategy, param_set) / "signals" / f"{dataset}.parquet"
-        columns = SIGNAL_COLUMNS + (["hold"] if "hold" in signals else [])
+        columns = SIGNAL_COLUMNS + [c for c in ("hold", "report") if c in signals]
         saved = save_table(signals, path, columns)
 
         counts = signals["signal"].value_counts().reindex([1, 0, -1], fill_value=0)

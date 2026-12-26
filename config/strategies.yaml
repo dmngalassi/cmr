@@ -92,3 +92,36 @@ strategies:
       m26_q_v30_stk: {<<: *carry, dataset: ts26, var_parameter: var30, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
       m26_q_v60_stk: {<<: *carry, dataset: ts26, var_parameter: var60, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
       m26_q_v90_stk: {<<: *carry, dataset: ts26, var_parameter: var90, threshold_mode: rolling_pct, pct: 0.75, window: 90, tickers: [CL, HO, RB], stocks_weeks: 4, stocks: *stocks}
+
+  # Days of cover on cracks (strategies/v1/cover.py): buy when a product is tight for the season.
+  # Grid frozen 26-12-2026 before any run.
+  # Rejected in-sample 26-12-2026 (v1/reports/COVER.md), kept only to reproduce it. Names: <signal>[_price|_runs]
+  #   tight = cover 1 std below normal | tighter = the gap fell 1 std in 4 weeks | both = tight and falling
+  #   price = not already at the 90-day extreme | runs = utilization on the right side of normal
+  cover:
+    param_sets:
+      tight: &cover
+        dataset: outright
+        var_parameter: var90
+        tickers: [HO_CL, RB_CL]
+        legs: {HO_CL: [HO, CL], RB_CL: [RB, CL]}
+        series:                     # EIA weekly series (data/eia/weekly/detailed)
+          HO_CL: {stocks: stocks_distillate, demand: [product_supplied_distillate, exports_distillate]}
+          RB_CL: {stocks: stocks_gasoline_total, demand: [product_supplied_gasoline_finished, exports_gasoline_total]}
+        entry: release_day          # enter at the settle of the EIA release day (next_day = the day after)
+        signal: tight
+        threshold: 1.0
+        average_weeks: 4            # demand + exports, utilization
+        change_weeks: 4
+        norm_years: 5               # median of the same week
+        std_weeks: 52
+        no_entry_days: 5            # weekdays before the roll without new entries
+        exit: {sl_var: 3.0, tp_var: 3.0, max_hold: null, exit_on_flip: false}
+      tight_price: {<<: *cover, price_check: {window: 90, pct: 0.75}}
+      tight_runs: {<<: *cover, runs_check: runs_utilization}
+      tighter: {<<: *cover, signal: tighter}
+      tighter_price: {<<: *cover, signal: tighter, price_check: {window: 90, pct: 0.75}}
+      tighter_runs: {<<: *cover, signal: tighter, runs_check: runs_utilization}
+      both: {<<: *cover, signal: both}
+      both_price: {<<: *cover, signal: both, price_check: {window: 90, pct: 0.75}}
+      both_runs: {<<: *cover, signal: both, runs_check: runs_utilization}
