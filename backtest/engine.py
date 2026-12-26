@@ -142,7 +142,7 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
 
             move = pos["side"] * pos["cum_chg"]          # price units in our favour
             reason = None
-            if move <= -sl * pos["var"]:
+            if sl is not None and move <= -sl * pos["var"]:
                 reason = "SL"
             elif tp is not None and move >= tp * pos["var"]:
                 reason = "TP"

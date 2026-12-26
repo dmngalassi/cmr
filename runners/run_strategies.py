@@ -16,8 +16,8 @@ from strategies.signals import run_signals
  
  
 # Strategy families run by default (names = blocks in config/strategies.yaml).
-# r2v is left out: its candidate sets are frozen after the OOS reveal.
-STRATEGIES_TO_RUN = ["r2v", "tf", "mom", "mr", "seas", "inv_surp", "inv_lvl", "cta"]
+# Empty since the clean restart (26-12-2026): add a family here once it is in the yaml.
+STRATEGIES_TO_RUN = []
  
  
 def run_strategies(

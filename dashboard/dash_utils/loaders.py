@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from utils.paths import get_data_root, get_px_root
+from utils.paths import PRICE_SOURCES, get_data_root, get_px_root, get_tickers_root
 
 
 @st.cache_data(show_spinner=False)
@@ -124,6 +124,43 @@ def load_indicator_data(
     if not file_path.exists():
         raise FileNotFoundError(f"Indicator data file not found: {file_path}")
 
+    return _load_cached(file_path)
+
+
+def list_price_sources() -> list[str]:
+    """Price sources that exist on disk, without aliases (two names for the same folder)."""
+    roots: dict[Path, str] = {}
+    for source in PRICE_SOURCES:
+        root = get_tickers_root(source)
+        if root.is_dir():
+            roots.setdefault(root, source)
+    return list(roots.values())
+
+
+def list_tickers(source: str) -> list[str]:
+    """Tickers with a px folder in a price source."""
+    return sorted(
+        folder.name
+        for folder in get_tickers_root(source).iterdir()
+        if get_px_root(folder.name, source).is_dir()
+    )
+
+
+def list_price_files(ticker: str, source: str) -> dict[str, dict[str, Path]]:
+    """Every parquet under a ticker's px folder, as {folder: {file name: path}}.
+
+    Example: {"fixed": {"outright": ...}, "var/var60": {"outright": ..., "ts12": ...}}
+    """
+    px_root = _px_root(ticker, source)
+    files: dict[str, dict[str, Path]] = {}
+    for path in sorted(px_root.rglob("*.parquet")):
+        folder = path.parent.relative_to(px_root).as_posix()
+        files.setdefault(folder, {})[path.stem] = path
+    return files
+
+
+def load_price_file(file_path: Path) -> pd.DataFrame:
+    """Load any parquet of a price tree by path (cached, see list_price_files)."""
     return _load_cached(file_path)
 
 

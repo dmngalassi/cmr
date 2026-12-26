@@ -74,4 +74,11 @@ def get_pages():
                 icon=":material/account_balance_wallet:",
             ),
         ],
+        "Data": [
+            st.Page(
+                "pages/browser/data_browser.py",
+                title="Data Browser",
+                icon=":material/table_view:",
+            ),
+        ],
     }

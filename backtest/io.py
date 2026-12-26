@@ -17,6 +17,7 @@ from utils.savers import save_formatted_parquet
 PX_DIRS = PRICE_SOURCES  # backward-compatible name (keys = source names)
 
 DATE_FORMAT = "%d-%m-%Y"
+EXIT_KEYS = {"sl_var", "tp_var", "max_hold", "exit_on_flip"}  # null = that exit is off
 
 
 def load_strategies_config() -> dict:
@@ -28,8 +29,8 @@ def load_strategies_config() -> dict:
 def resolve_params(strategy: str, param_set: str) -> dict:
     """Return the full parameter snapshot for one strategy/param_set.
 
-    Merges the global block, the chosen exit profile and the param_set, so
-    the snapshot alone is enough to reproduce a run.
+    Merges the global block and the param_set, so the snapshot alone is
+    enough to reproduce a run. Each param_set carries its own `exit` block.
     """
     config = load_strategies_config()
     try:
@@ -40,16 +41,19 @@ def resolve_params(strategy: str, param_set: str) -> dict:
             f"for strategy '{strategy}'."
         ) from exc
 
-    profile_name = set_params["exit_profile"]
-    if profile_name not in config["exit_profiles"]:
-        raise KeyError(f"Unknown exit_profile '{profile_name}'.")
+    exit_rules = set_params.get("exit") or {}
+    if set(exit_rules) != EXIT_KEYS:
+        raise KeyError(
+            f"{strategy}/{param_set}: `exit` must define exactly "
+            f"{sorted(EXIT_KEYS)} (null = off), got {sorted(exit_rules)}."
+        )
 
     return {
         "strategy": strategy,
         "param_set": param_set,
         "global": config["global"],
-        "exit": {"profile": profile_name, **config["exit_profiles"][profile_name]},
-        "params": set_params,
+        "exit": dict(exit_rules),
+        "params": {key: value for key, value in set_params.items() if key != "exit"},
     }
 
 

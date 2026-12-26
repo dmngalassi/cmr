@@ -15,7 +15,7 @@ from strategies.book import book_variants, compare_books, run_book
 
 
 # Books run by default (names = blocks under `books:` in config/book.yaml), every variant each.
-BOOKS_TO_RUN = ["survivors_v0"]
+BOOKS_TO_RUN = []  # empty since the clean restart (26-12-2026)
 
 
 def run_books(
