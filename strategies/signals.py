@@ -16,6 +16,7 @@ from backtest.io import (
 )
 from strategies.v1.carry import build_carry
 from strategies.v1.cover import build_cover
+from strategies.v1.crack_curve import build_crack_curve
 from strategies.v1.cta import build_cta
 from strategies.v1.curve_mom import build_curve_mom
 from strategies.v1.margin import build_margin
@@ -40,6 +41,7 @@ SIGNAL_BUILDERS = {
     "margin": build_margin,
     "cta": build_cta,
     "curve_mom": build_curve_mom,
+    "crack_curve": build_crack_curve,
 }
 
 

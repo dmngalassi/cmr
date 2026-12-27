@@ -15,6 +15,10 @@ global max_cost_pct_var (round-trip cost as a share of the 1-day risk).
 No entry on the same day as an exit; re-entry from the next settle.
 Signals with a `report` column (id of the report in use): after an SL no new entry
 until the report changes.
+Fill of SL and TP (param_set stop_fill, default "settle"):
+    "settle" -> out at the settle of the day the level is passed (results before 27-12-2026).
+    "level"  -> out at the SL/TP level itself, as a resting order would; an SL also pays
+                stop_slippage (price units). A level touched and lost before the settle is not seen.
 Roll (param_set roll_mode, default "exit"):
     "exit"     -> the trade closes when the held matkey changes (ROLL), re-entry
                   from the next settle if the signal is still on (r2v sets).
@@ -31,7 +35,7 @@ from backtest.io import (
     DATE_FORMAT,
     max_lots,
     var_floor,
-    load_px,
+    load_traded,
     resolve_params,
     sample_label,
     save_table,
@@ -114,6 +118,11 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
     if roll_mode not in ("exit", "same_day"):
         raise ValueError(f"Unknown roll_mode '{roll_mode}' (exit | same_day).")
 
+    stop_fill = params["params"].get("stop_fill", "settle")
+    if stop_fill not in ("settle", "level"):
+        raise ValueError(f"Unknown stop_fill '{stop_fill}' (settle | level).")
+    slippage = float(params["params"].get("stop_slippage", 0.0))
+
     daily, trades = [], []
     blocked = 0                # entries skipped by the cost filter
     pos = None                 # open trade state
@@ -159,6 +168,13 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
                 reason = "FLIP"                          # hold state ended (always on when present)
             elif not has_hold and exit_on_flip and prev["signal"] != pos["side"]:
                 reason = "FLIP"
+
+            if stop_fill == "level" and reason in ("SL", "TP"):
+                # Example: long, VaR 0.60, SL 3 -> level -1.80; settle at -2.40, slippage 0.05 -> out at -1.85.
+                level = tp * pos["var"] if reason == "TP" else -sl * pos["var"] - slippage
+                correction = (level - move) * pos["lots"] * size
+                gross += correction
+                pos["gross"] += correction
 
             if reason is None and row["matkey"] != pos["matkey"]:
                 # same_day: calendar roll into the new contract at this settle.
@@ -282,8 +298,7 @@ def run_backtest(
 
         signals = pd.read_parquet(out_dir / "signals" / f"{dataset}.parquet")
         signals["_date"] = pd.to_datetime(signals["valuedate"], format=DATE_FORMAT)
-        radj = load_px(ticker, source, "radj", dataset)
-        var = load_px(ticker, source, f"var/{params['global']['var_parameter']}", dataset)
+        radj, var = load_traded(ticker, source, params)
 
         all_daily, all_trades = [], []
         for mseries, sig in signals.groupby("mseries"):

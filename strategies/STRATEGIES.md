@@ -40,6 +40,7 @@ strategies/
         cta.py          CTA flow signals on outrights
         curve_mom.py    curve momentum signals on outrights
         curve_mom_pairs.py  relative version: long the strongest market, short the weakest
+        crack_curve.py  3-2-1 crack signals on crude calendar spreads (M1-M6, M1-M12)
         stocks.py       EIA weekly series: seasonal norm, release dates
         reports/        one .md per strategy: idea, frozen rules, results, decision
     v0/                 archive
@@ -52,6 +53,7 @@ strategies/
 | `margin` | `v1/margin.py` | `v1/reports/MARGIN.md` | none, rejected out-of-sample (26-12-2026) |
 | `cta` | `v1/cta.py` | `v1/reports/CTA.md` | none, rejected (27-12-2026) |
 | `curve_mom` | `v1/curve_mom.py`, `v1/curve_mom_pairs.py` | `v1/reports/CURVE_MOM.md` | 3-month pair, `PAIR` (probation, paper only) |
+| `crack_curve` | `v1/crack_curve.py` | `v1/reports/CRACK_CURVE.md` | M1-M12 on CL and B (probation, paper only) |
 
 **Add a strategy:** report in `v1/reports/` with the frozen rules, builder in `v1/`, one line in
 `signals.py`, a block in `config/strategies.yaml`, then its name in `runners/run_strategies.py`.
@@ -86,6 +88,8 @@ Outputs: `data/sst/<source>/<T>/<strategy>/<param_set>/{signals,pnl,trades}/<dat
 - Each param_set defines its own `exit` block with all four keys (null = off): `sl_var`, `tp_var`,
   `max_hold`, `exit_on_flip`. There are no shared profiles.
 - Checked on settles, in this order: SL, TP, MAXHOLD, ROLL, FLIP. Gaps through a stop are kept.
+- SL and TP are filled at the settle by default. With `stop_fill: level` they are filled at the level itself, and a
+  stop also pays `stop_slippage`. Only `crack_curve` uses it so far: the older sets still have to be retested.
 - ROLL: the trade closes when the held contract changes, 3 weekdays before the last trade date of the front.
   With `roll_mode: same_day` the position is rolled instead.
 - No entry on the day of an exit. From the next settle we go back in if the signal is still on.

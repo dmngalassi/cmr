@@ -54,8 +54,9 @@ def resolve_params(strategy: str, param_set: str) -> dict:
         global_params["var_parameter"] = set_params["var_parameter"]
     # Contract size, cost and lot cap of an instrument used by one strategy only (e.g. margin). Kept in
     # the param_set: a change of the global block would break the frozen params of the other strategies.
-    for key, by_ticker in (set_params.get("instrument") or {}).items():
-        global_params[key] = {**global_params[key], **by_ticker}
+    # A single value (e.g. max_cost_pct_var: null) replaces the global one.
+    for key, value in (set_params.get("instrument") or {}).items():
+        global_params[key] = {**global_params[key], **value} if isinstance(value, dict) else value
 
     return {
         "strategy": strategy,
@@ -139,6 +140,33 @@ def load_px(ticker: str, source: str, layer: str, dataset: str) -> pd.DataFrame:
     data["mseries"] = pd.to_numeric(data["mseries"], errors="raise").astype(int)
     data["value"] = pd.to_numeric(data["value"], errors="coerce")
     return data
+
+
+def load_traded(ticker: str, source: str, params: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """radj price and VaR of what a param_set trades, both in the load_px format.
+
+    Normally the saved layers of its dataset. With `curve_legs: [near, far]` the calendar spread is built
+    here from the radj outrights: mseries and matkey of the near leg, VaR = 95% 1-day historical.
+    Example, legs [1, 12]: M1 70.10, M12 66.40 -> M1-M12 = 3.70; 5% worst day of the last 90 = -0.62 -> VaR 0.62
+    """
+    var_parameter = params["global"]["var_parameter"]
+    legs = params["params"].get("curve_legs")
+    if not legs:
+        dataset = params["params"]["dataset"]
+        return load_px(ticker, source, "radj", dataset), load_px(ticker, source, f"var/{var_parameter}", dataset)
+
+    near, far = legs
+    radj = load_px(ticker, source, "radj", "outright").sort_values("_date")
+    spread = radj[radj["mseries"] == near].merge(
+        radj.loc[radj["mseries"] == far, ["_date", "value"]], on="_date", suffixes=("", "_far")
+    )
+    spread["value"] = spread["value"] - spread.pop("value_far")
+    spread = spread.dropna(subset=["value"]).reset_index(drop=True)
+
+    window = int(var_parameter.removeprefix("var"))
+    var = spread.copy()
+    var["value"] = -spread["value"].diff().rolling(window, min_periods=window).quantile(0.05)
+    return spread, var
 
 
 def sample_label(dates: pd.Series, is_end: str) -> pd.Series:
