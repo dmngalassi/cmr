@@ -37,6 +37,7 @@ strategies/
         cover.py        days of cover signals on cracks
         margin.py       refinery margin signals on RB-HO and the 3-2-1
         margin_checks.py  correlation with cracks and reaction delay of refiners
+        cta.py          CTA flow signals on outrights
         stocks.py       EIA weekly series: seasonal norm, release dates
         reports/        one .md per strategy: idea, frozen rules, results, decision
     v0/                 archive
@@ -47,6 +48,7 @@ strategies/
 | `carry` | `v1/carry.py` | `v1/reports/CARRY.md` | HO (candidate), B (tracking) |
 | `cover` | `v1/cover.py` | `v1/reports/COVER.md` | none, rejected in-sample (26-12-2026) |
 | `margin` | `v1/margin.py` | `v1/reports/MARGIN.md` | none, rejected out-of-sample (26-12-2026) |
+| `cta` | `v1/cta.py` | `v1/reports/CTA.md` | none, rejected (27-12-2026) |
 
 **Add a strategy:** report in `v1/reports/` with the frozen rules, builder in `v1/`, one line in
 `signals.py`, a block in `config/strategies.yaml`, then its name in `runners/run_strategies.py`.

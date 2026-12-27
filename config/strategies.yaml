@@ -176,3 +176,66 @@ strategies:
       own_321_early: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: own, signal: extreme}
       own_321_confirmed: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: own, signal: extreme, timing: confirmed}
       own_321_late: {<<: *margin, tickers: [CRACK_321], mseries: 2, idea: own, signal: extreme, timing: late}
+
+  # CTA flow on M2 outrights (strategies/v1/cta.py). Grid frozen 27-12-2026 before any run.
+  # Rejected 27-12-2026 (v1/reports/CTA.md), kept only to reproduce it.
+  # Names: <test>_<exit>, fast = +-1.5 VaR90, swing = +-3 VaR90, both held to the roll at most
+  #   t = with the CTAs:   1a trend alone | 1b rank alone | 2 room by size | 3 room by rank | 4 new longs
+  #                        5 size + new longs | 6 rank + new longs
+  #   r = against them when full, by size (1a, 2, 4) or rank (1b, 3, 5): 1 full | 2, 3 trend weaker
+  #                        4, 5 price and open interest down (sells only)
+  cta:
+    exits:
+      fast: &cta_fast {sl_var: 1.5, tp_var: 1.5, max_hold: null, exit_on_flip: false}
+      swing: &cta_swing {sl_var: 3.0, tp_var: 3.0, max_hold: null, exit_on_flip: false}
+    param_sets:
+      t1a_fast: &cta_t
+        dataset: outright
+        var_parameter: var90
+        tickers: [CL, B, HO, RB]
+        combo: vol60_lag1_sigL
+        no_entry_days: 5            # weekdays before the roll without new entries
+        change_days: 5              # price, open interest and trend changes
+        oi_lag: 2                   # open interest reaches the daily run two trading days late
+        idea: trend
+        strength: trend
+        strength_limit: {trend: 25, rank: 38}   # both active on 56% of the days of 2017-2022
+        room_limit: 70
+        exit: *cta_fast
+      t1a_swing: {<<: *cta_t, exit: *cta_swing}
+      t1b_fast: {<<: *cta_t, strength: rank, exit: *cta_fast}
+      t1b_swing: {<<: *cta_t, strength: rank, exit: *cta_swing}
+      t2_fast: {<<: *cta_t, room: size, exit: *cta_fast}
+      t2_swing: {<<: *cta_t, room: size, exit: *cta_swing}
+      t3_fast: {<<: *cta_t, room: rank, exit: *cta_fast}
+      t3_swing: {<<: *cta_t, room: rank, exit: *cta_swing}
+      t4_fast: {<<: *cta_t, confirm: new_longs, exit: *cta_fast}
+      t4_swing: {<<: *cta_t, confirm: new_longs, exit: *cta_swing}
+      t5_fast: {<<: *cta_t, room: size, confirm: new_longs, exit: *cta_fast}
+      t5_swing: {<<: *cta_t, room: size, confirm: new_longs, exit: *cta_swing}
+      t6_fast: {<<: *cta_t, room: rank, confirm: new_longs, exit: *cta_fast}
+      t6_swing: {<<: *cta_t, room: rank, confirm: new_longs, exit: *cta_swing}
+      r1a_fast: &cta_r
+        dataset: outright
+        var_parameter: var90
+        tickers: [CL, B, HO, RB]
+        combo: vol60_lag1_sigL
+        no_entry_days: 5
+        change_days: 5
+        oi_lag: 2
+        idea: reversal
+        ruler: size
+        full_limit: {size: 80, rank: 89}        # both active on 13% of the days of 2017-2022
+        trigger: none
+        exit: *cta_fast
+      r1a_swing: {<<: *cta_r, exit: *cta_swing}
+      r1b_fast: {<<: *cta_r, ruler: rank, exit: *cta_fast}
+      r1b_swing: {<<: *cta_r, ruler: rank, exit: *cta_swing}
+      r2_fast: {<<: *cta_r, trigger: weaker, exit: *cta_fast}
+      r2_swing: {<<: *cta_r, trigger: weaker, exit: *cta_swing}
+      r3_fast: {<<: *cta_r, ruler: rank, trigger: weaker, exit: *cta_fast}
+      r3_swing: {<<: *cta_r, ruler: rank, trigger: weaker, exit: *cta_swing}
+      r4_fast: {<<: *cta_r, trigger: closing, exit: *cta_fast}
+      r4_swing: {<<: *cta_r, trigger: closing, exit: *cta_swing}
+      r5_fast: {<<: *cta_r, ruler: rank, trigger: closing, exit: *cta_fast}
+      r5_swing: {<<: *cta_r, ruler: rank, trigger: closing, exit: *cta_swing}
