@@ -12,6 +12,10 @@ cftc:
   release_lag_days: 3
   semiweekly_from: "14-12-2026"
   release_lag_days_semiweekly: 2
+  # Real release dates win over the lag rule (holidays, shutdowns, ION 2023): first the file below
+  # (config/, one row per off-schedule week), then the API load date for reports as of this date on.
+  release_dates_file: cot_release_dates.csv
+  created_at_from: "02-08-2022"
   # ticker -> exchange -> CFTC contract market code (verified on the 01-03-2022 petroleum report).
   # The clean table adds exchange TOTAL = sum over exchanges (all are 1,000 bbl / 42,000 gal contracts).
   contracts:
@@ -26,7 +30,7 @@ cftc:
 # ICE Futures Europe COT (Brent is not in the CFTC report). Same disaggregated layout, one CSV per
 # year from 2011 (checked 21-12-2026). Current year under url_current, past years under url_hist.
 # Rows kept: market name below, Futures Only. Merged into data/cot/cftc/disagg_fut.parquet.
-# Release assumed Friday like CFTC (as-of Tuesday): not yet verified on ICE's site.
+# Release: Friday 18:30 London, as-of Tuesday (ICE CoT_Notes.pdf). Holiday delays not modelled.
 ice:
   url_hist: https://www.ice.com/publicdocs/futures/COTHist{year}.csv
   url_current: https://www.ice.com/publicdocs/cot_report/automated/COTHist{year}.csv

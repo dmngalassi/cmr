@@ -9,8 +9,9 @@ Per ticker and combo, one row per COT week T (positions as of Tuesday close, rel
     fit    y = a + K * x  on the last <window_weeks> weekly changes up to and incl. T
            (expanding window from <min_weeks>; NaN before). K >= 0: a negative OLS slope -> K = 0.
     K_52   same fit on the last <diag_window_weeks> weeks: diagnostic only (AUM drift vs noise).
-    K_T is usable from release_date (Friday). Every derived lot number uses the K known that day:
-    weekly pos_lots = pos_T * K_{T-1} (K_T is not out on Tuesday), daily via attach_k().
+    K_T is usable from release_date (real CFTC date). Every derived lot number uses the K known that
+    day: weekly pos_lots = pos_T * last K released before T (normally K_{T-1}; older when a report
+    is late, e.g. shutdowns), daily via attach_k().
 
 Output (overwritten on re-run):
     data/models/cta/<source>/<ticker>/<combo>/k.parquet
@@ -126,6 +127,21 @@ def weekly_frame(ix: pd.DataFrame, cot: pd.DataFrame) -> pd.DataFrame:
     return week
 
 
+def last_released(values: np.ndarray, week: pd.DataFrame) -> np.ndarray:
+    """For each week T, the value of the latest week whose report was released before T.
+
+    Normally the previous week. In shutdowns it stays on the last report the market had.
+    """
+    known = pd.DataFrame({"_rel": week["_release"].to_numpy(), "_i": np.arange(len(week))})
+    known = known.sort_values(["_rel", "_i"], kind="stable")
+    known["_i"] = known["_i"].cummax()                    # newest as-of among those released
+    asked = pd.DataFrame({"_t": week["_date"].to_numpy()})
+    idx = pd.merge_asof(asked, known, left_on="_t", right_on="_rel",
+                        direction="backward", allow_exact_matches=False)["_i"]
+    values = np.asarray(values, dtype=float)
+    return np.array([values[int(i)] if pd.notna(i) else np.nan for i in idx])
+
+
 def rolling_k(week: pd.DataFrame, window: int, min_weeks: int, diag_window: int,
               nw_lags: int) -> pd.DataFrame:
     """Trailing fits, one per week, using only changes up to and incl. that week."""
@@ -151,8 +167,8 @@ def rolling_k(week: pd.DataFrame, window: int, min_weeks: int, diag_window: int,
     res = week.copy()
     for name, values in out.items():
         res[name] = values
-    # Lots on week T use the K known on Tuesday T = last week's K (K_T is released on Friday).
-    res["K_used"] = res["K"].shift(1)
+    # Lots on week T use the K known on Tuesday T = the last one released before T.
+    res["K_used"] = last_released(res["K"].to_numpy(), res)
     res["pos_lots"] = res["pos"] * res["K_used"]
     res["pos_pct_oi"] = 100.0 * res["pos_lots"] / res["oi"].where(res["oi"] != 0)
     return res
@@ -286,7 +302,7 @@ def _wols(x: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
 
 
 def rolling_k_ew(week: pd.DataFrame, halflife: float, min_weeks: int) -> np.ndarray:
-    """K_{T-1} from exponentially weighted OLS on all past weekly changes (validation only)."""
+    """Last released K (normally K_{T-1}) from exponentially weighted OLS on all past weekly changes (validation only)."""
     lam = 0.5 ** (1.0 / halflife)
     x_all, y_all = week["dpos"].to_numpy(), week["dmm"].to_numpy()
     k = np.full(len(week), np.nan)
@@ -298,7 +314,7 @@ def rolling_k_ew(week: pd.DataFrame, halflife: float, min_weeks: int) -> np.ndar
         w = lam ** (i - np.arange(1, i + 1))
         b = _wols(x[ok], y[ok], w[ok])
         k[i] = max(b, 0.0) if np.isfinite(b) else np.nan
-    return pd.Series(k).shift(1).to_numpy()              # known on Tuesday T = last week's K
+    return last_released(k, week)                        # known on Tuesday T
 
 
 def _ols2(x: np.ndarray, z: np.ndarray, y: np.ndarray, nw_lags: int) -> tuple[float, float, float]:
