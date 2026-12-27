@@ -5,6 +5,8 @@
 # status: candidate = passed OOS (net_R > 0, Sharpe >= 1/2 IS)
 #         probation = passed but weak / thin
 #         tracking  = did not clearly pass, worth live paper tracking
+# 27-12-2026: every line is candidate for the paper trading from January 2027 (owner's choice). The notes keep
+# the weak points: carry B did not clearly pass the OOS, the pair and M1-M12 are thin without Q1-26.
 # Add / remove entries only with a STRATEGIES.md note (date, why).
 
 # Clean restart 26-12-2026. Old entries in git and data/_archive/strategies_2026-12-26/config/.
@@ -14,15 +16,15 @@ survivors:
   - {strategy: carry, param_set: m2_q_v30, tickers: [HO], status: candidate, since: 26-12-2026, ref: "CARRY.md", note: "1/3 of HO risk; HO 30/60/90 together: IS 0.71, OOS 0.73 (exit at the SL/TP level)"}
   - {strategy: carry, param_set: m2_q_v60, tickers: [HO], status: candidate, since: 26-12-2026, ref: "CARRY.md", note: "1/3 of HO risk"}
   - {strategy: carry, param_set: m2_q_v90, tickers: [HO], status: candidate, since: 26-12-2026, ref: "CARRY.md", note: "1/3 of HO risk"}
-  - {strategy: carry, param_set: m2_q_v30, tickers: [B],  status: tracking,  since: 26-12-2026, ref: "CARRY.md", note: "1/3 of B risk; B 30/60/90 together: IS 0.95, OOS 0.26, -0.08 without Q1-26 (exit at the SL/TP level)"}
-  - {strategy: carry, param_set: m2_q_v60, tickers: [B],  status: tracking,  since: 26-12-2026, ref: "CARRY.md", note: "1/3 of B risk"}
-  - {strategy: carry, param_set: m2_q_v90, tickers: [B],  status: tracking,  since: 26-12-2026, ref: "CARRY.md", note: "1/3 of B risk"}
+  - {strategy: carry, param_set: m2_q_v30, tickers: [B],  status: candidate, since: 26-12-2026, ref: "CARRY.md", note: "1/3 of B risk; B 30/60/90 together: IS 0.95, OOS 0.26, -0.08 without Q1-26 (exit at the SL/TP level)"}
+  - {strategy: carry, param_set: m2_q_v60, tickers: [B],  status: candidate, since: 26-12-2026, ref: "CARRY.md", note: "1/3 of B risk"}
+  - {strategy: carry, param_set: m2_q_v90, tickers: [B],  status: candidate, since: 26-12-2026, ref: "CARRY.md", note: "1/3 of B risk"}
 # Curve momentum pair (strategies/v1/reports/CURVE_MOM.md): long M2 of the strongest market, short M2 of the weakest.
 # Ticker PAIR = results of strategies/v1/curve_mom_pairs.py. Paper trading only from January 2027.
 # The two exits (+-1.5 and +-3 VaR) are ONE strategy (P&L correlation 0.89): each gets 1/2 of its risk budget.
-  - {strategy: curve_mom, param_set: pair_3m_swing, tickers: [PAIR], status: probation, since: 27-12-2026, ref: "CURVE_MOM.md", note: "1/2 of the pair risk, paper only; IS 0.57, OOS 0.42, but 71% of the OOS profit is from 2026 (exit at the SL/TP level)"}
-  - {strategy: curve_mom, param_set: pair_3m_fast,  tickers: [PAIR], status: probation, since: 27-12-2026, ref: "CURVE_MOM.md", note: "1/2 of the pair risk, paper only; IS 0.54, OOS 0.48, positive every year"}
+  - {strategy: curve_mom, param_set: pair_3m_swing, tickers: [PAIR], status: candidate, since: 27-12-2026, ref: "CURVE_MOM.md", note: "1/2 of the pair risk, paper only; IS 0.57, OOS 0.42, but 71% of the OOS profit is from 2026 (exit at the SL/TP level)"}
+  - {strategy: curve_mom, param_set: pair_3m_fast,  tickers: [PAIR], status: candidate, since: 27-12-2026, ref: "CURVE_MOM.md", note: "1/2 of the pair risk, paper only; IS 0.54, OOS 0.48, positive every year"}
 # Crack to curve (strategies/v1/reports/CRACK_CURVE.md): 3-2-1 crack up more than 1 sigma in 5 days -> buy M1-M12, down -> sell.
 # WTI and Brent are two separate signals on the same crack. Paper trading only from January 2027.
-  - {strategy: crack_curve, param_set: m12_5d_s252_swing_h20, tickers: [CL], status: probation, since: 27-12-2026, ref: "CRACK_CURVE.md", note: "paper only; IS 0.49, OOS 0.64, 0.47 without Q1-26"}
-  - {strategy: crack_curve, param_set: m12_5d_s252_swing_h20, tickers: [B],  status: probation, since: 27-12-2026, ref: "CRACK_CURVE.md", note: "paper only; IS 0.56, OOS 0.99, 0.40 without Q1-26"}
+  - {strategy: crack_curve, param_set: m12_5d_s252_swing_h20, tickers: [CL], status: candidate, since: 27-12-2026, ref: "CRACK_CURVE.md", note: "paper only; IS 0.49, OOS 0.64, 0.47 without Q1-26"}
+  - {strategy: crack_curve, param_set: m12_5d_s252_swing_h20, tickers: [B],  status: candidate, since: 27-12-2026, ref: "CRACK_CURVE.md", note: "paper only; IS 0.56, OOS 0.99, 0.40 without Q1-26"}

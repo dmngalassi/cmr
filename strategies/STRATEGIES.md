@@ -48,12 +48,12 @@ strategies/
 
 | Strategy | Code | Report | Survivors (`config/survivors.yaml`) |
 |---|---|---|---|
-| `carry` | `v1/carry.py` | `v1/reports/CARRY.md` | HO (candidate), B (tracking) |
+| `carry` | `v1/carry.py` | `v1/reports/CARRY.md` | HO and B (candidate) |
 | `cover` | `v1/cover.py` | `v1/reports/COVER.md` | none, rejected in-sample (26-12-2026) |
 | `margin` | `v1/margin.py` | `v1/reports/MARGIN.md` | none, rejected out-of-sample (26-12-2026) |
 | `cta` | `v1/cta.py` | `v1/reports/CTA.md` | none, rejected (27-12-2026) |
-| `curve_mom` | `v1/curve_mom.py`, `v1/curve_mom_pairs.py` | `v1/reports/CURVE_MOM.md` | 3-month pair, `PAIR`, two exits with half the risk each (probation, paper only) |
-| `crack_curve` | `v1/crack_curve.py` | `v1/reports/CRACK_CURVE.md` | M1-M12 on CL and B (probation, paper only) |
+| `curve_mom` | `v1/curve_mom.py`, `v1/curve_mom_pairs.py` | `v1/reports/CURVE_MOM.md` | 3-month pair, `PAIR`, two exits with half the risk each (candidate) |
+| `crack_curve` | `v1/crack_curve.py` | `v1/reports/CRACK_CURVE.md` | M1-M12 on CL and B (candidate) |
 
 **Add a strategy:** report in `v1/reports/` with the frozen rules, builder in `v1/`, one line in
 `signals.py`, a block in `config/strategies.yaml`, then its name in `runners/run_strategies.py`.
