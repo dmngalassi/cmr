@@ -66,7 +66,7 @@ runners/run_models.py  (python -m runners.run_models)
 - **Why it washes out:** a vol spike hits twice (smaller t in step 1, smaller size in step 4), so CTAs sell without changing view.
 - **Ladder k = 0 ≠ 0 change:** an unchanged price still moves the index (lookback anchors and windows roll forward).
 - **Warm-up:** 250d lookback + 252d floor median + 252d percentile → first index **07-02-2017** (data from 02-01-2015).
-- **Self-checks in every run:** σ60 vs the vol60 file (≤ 0.001, file rounded to 3 dp); ladder at the *real* next settle must reproduce the real next-day index (≤ 1e-6).
+- **Self-checks in every run:** σ60 vs the vol60 file (≤ 0.001, file rounded to 5 dp since 27-12-2026); ladder at the *real* next settle must reproduce the real next-day index (≤ 1e-6).
 
 ### 1.2 Outputs (`data/models/cta/<source>/<ticker>/<combo>/`, overwritten on re-run)
 - **Combos** (17-12-2026): `vol{20|60|90}_lag{0|1}_sig{60|L}`, listed one per line in `config/models.yaml` → `cta.combos` (delete a line to drop a failed combo). Base model = `vol20_lag0_sig60` (identical to the v0 outputs). sigL = step-1 noise σ_L over the lookback's own window. Ladder price grid = k × σ60 for **every** combo (same scenario prices, so combos compare like for like). Vol floor = ½ × median of the combo's own (lagged) vol.

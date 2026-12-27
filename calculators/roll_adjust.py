@@ -116,9 +116,9 @@ def run_roll_adjust(
                 )
 
             legs = list(spread_config["legs"])
-            if len(legs) != 2:
+            if len(legs) < 2:
                 raise ValueError(
-                    f"{spread_name} must have exactly two legs; found {len(legs)}."
+                    f"{spread_name} needs at least two legs; found {len(legs)}."
                 )
 
             missing_roots = [
@@ -370,7 +370,7 @@ def run_roll_adjust(
             for k in range(1, MAX_MSERIES + 1):
                 for record in series[k]:
                     record.pop("_date")
-                    record["value"] = round(record["value"], 3)
+                    record["value"] = round(record["value"], 5)
                     result_records.append(record)
 
             adjusted = pd.DataFrame(

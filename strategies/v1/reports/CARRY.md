@@ -61,3 +61,19 @@ Result: **pass, 0.44**, but Q1 2026 made 92% of the profit (Sharpe 0.04 without 
 explodes: RB lost 22 VaR in one trade, twice).
 
 Bias: HO and B were chosen after seeing OOS, so expect less than these numbers live.
+
+## Rerun 27-12-2026: prices with 5 decimals, same params
+Roll-adjusted prices, time spreads, VaR and indicators were rounded to 3 decimals, too coarse for RB and HO (tick 0.0001 USD/gal): average
+error 1% of a daily move on outrights, 8% on M1-M2, 4% on M2-M6. Now 5 decimals. The tables above are the first version, the saved backtests the new one.
+
+| OOS Sharpe 2023-26, new (old) | v10 | v30 | v60 | v90 |
+|---|---|---|---|---|
+| HO | 0.87 (0.94) | 1.11 (1.09) | 1.07 (1.07) | 1.02 (0.94) |
+| B | 0.65 (0.65) | 0.45 (0.45) | **0.04 (0.25)** | 0.46 (0.46) |
+| CL | 0.09 (0.09) | -0.68 (-0.68) | -0.63 (-0.63) | -0.79 (-0.79) |
+| RB | -0.12 (-0.27) | 0.14 (0.12) | 0.31 (0.17) | 0.29 (0.26) |
+
+- Verdicts do not change: the same 7 of 8 ideas pass in-sample (M2-M6 quartiles still fails), HO stays candidate, B stays tracking.
+- VaR 30/60/90 together: HO OOS 1.14 (was 1.10), B OOS 0.34 (was 0.43). Without Q1 2026 B is at -0.08 in both.
+- B v60 fell because of one take profit. Entry 03-03-2026, VaR 1.7735 instead of 1.773: target 2.66025 instead of 2.6595 USD/bbl, the move on
+  05-03 was 2.66. The trade closed a day later and the next entries shifted by a day, one into a stop. Do not trust small Sharpe differences on B.

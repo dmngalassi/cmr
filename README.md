@@ -53,11 +53,11 @@ Every stage exposes a `run_*()` function; runners call them in dependency order.
 | Fetch | `fetch_finzdata.py` | FinzData returns a rolling window only (free key: last 30 days), so new rows are **appended** to `raw.parquet` (lost rows can't be re-downloaded). A stored `preliminary` row is replaced once the provider publishes it as `final`; nothing else is ever rewritten. |
 | Backup | `utils/backup_drive.py` | Uploads each root's `raw.parquet` to Google Drive `CMR_backup/finzdata/<T>/` (overwrite + dated copy on Mondays). Upload only; skips a file with fewer rows than the Drive copy. A failure only warns. Barchart raw was uploaded once to `CMR_backup/barchart/<T>/`. |
 | Standardize + stitch | `stdize_finzdata.py`, `stitch_live.py` | Raw → standard columns (4 decimals), then Barchart history is stitched in: Barchart wins where both exist, finzdata after 18-12-2026, curve capped at M18, `preliminary` OI/volume rows dropped. |
-| Spreads | `geo_spreads.py`, `crack_spreads.py`, `time_spreads.py` | Locational `B_CL`, cracks `RB_CL`/`HO_CL` (USD/gal ×42 → USD/bbl), time spreads `ts12`, `ts14`, `ts26`, `tsJJ`, `tsDD`. |
+| Spreads | `geo_spreads.py`, `crack_spreads.py`, `time_spreads.py` | Locational `B_CL`, cracks `RB_CL`/`HO_CL`/`CRACK_321` and `RB_HO` (USD/gal ×42 → USD/bbl), time spreads `ts12`, `ts14`, `ts26`, `tsJJ`, `tsDD`. |
 | Roll-adjust | `roll_adjust.py` | Roll 3 weekdays (Mon–Fri) before last trade date; spreads roll on the earliest-expiring leg. |
 | Analytics | `var_vol.py`, `technicals.py` | Rolling vol (unannualized std of daily abs changes) and 95% 1-day historical VaR (vol 10/60/90 days, VaR 10/30/60/90); SMA 5/10/20/50, MACD 12/26/9, RSI 14. All from `analytics.yaml`. |
 
-**Price sources** (`utils/paths.py` `PRICE_SOURCES`): `live` = `data/prices/live` (B, CL, RB, HO + B_CL, RB_CL, HO_CL; Barchart history ≤ 18-12-2026 stitched with daily finzdata, from 2014); `historical` = `data/prices/historical` (all 33 Barchart tickers = 30 roots + 3 spreads, frozen at 18-12-2026; `barchart` is an alias of it until the rename). Roll calendars: `expiry.yaml` (official) filled back to 2014 from the generated `expiry_barchart.yaml`.
+**Price sources** (`utils/paths.py` `PRICE_SOURCES`): `live` = `data/prices/live` (B, CL, RB, HO + B_CL, RB_CL, HO_CL, RB_HO, CRACK_321; Barchart history ≤ 18-12-2026 stitched with daily finzdata, from 2014); `historical` = `data/prices/historical` (all 33 Barchart tickers = 30 roots + 3 spreads, frozen at 18-12-2026; `barchart` is an alias of it until the rename). Roll calendars: `expiry.yaml` (official) filled back to 2014 from the generated `expiry_barchart.yaml`.
 
 **Domain rules:** exchange holidays aren't handled in the roll; if a roll date lacks both legs, the calculator falls back to the latest earlier date with both prices and reports it.
 
@@ -88,7 +88,7 @@ The detailed specs and decision logs live in **`models/MODELS.md`** and **`strat
 
 ## Data conventions
 
-Prices: `data/prices/{live,historical}/<ticker>/px/{fixed,radj,vol,var,sma,macd,rsi}/`. Live tickers: `CL`, `B`, `HO`, `RB` and spreads `B_CL`, `RB_CL`, `HO_CL`. Old trees `data/tickers`, `data/finzdata/tickers`, `data/barchart/tickers` are no longer written (delete by hand later). Other data: `data/{eia,jodi,cot,models,sst}/`.
+Prices: `data/prices/{live,historical}/<ticker>/px/{fixed,radj,vol,var,sma,macd,rsi}/`. Live tickers: `CL`, `B`, `HO`, `RB` and spreads `B_CL`, `RB_CL`, `HO_CL`, `RB_HO`, `CRACK_321`. Old trees `data/tickers`, `data/finzdata/tickers`, `data/barchart/tickers` are no longer written (delete by hand later). Other data: `data/{eia,jodi,cot,models,sst}/`.
 Standard columns, in order: `valuedate, asof, type, matkey, mseries, value, uom` (`valuedate` = `DD-MM-YYYY` string, `matkey` = `MMYYYY`, `mseries` = curve position). Save through `utils/savers.py`, never `df.to_parquet` directly.
 
 ## Configuration & secrets

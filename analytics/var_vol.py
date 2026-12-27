@@ -183,7 +183,7 @@ def _save_metric_for_window(
 
     # Replace input prices with the calculated risk measure.
     result["asof"] = pd.Timestamp.today().strftime("%d-%m-%Y")
-    result["value"] = metric_values[valid].round(3).to_numpy()
+    result["value"] = metric_values[valid].round(5).to_numpy()
 
     result["mseries"] = result["mseries"].astype(int)
     result["value"] = result["value"].astype(float)

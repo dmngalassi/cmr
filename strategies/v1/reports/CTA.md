@@ -89,3 +89,6 @@ In-sample March 2017 to 2022 (the model needs two years of data first), out-of-s
 
 ## What stays useful
 The CTA model describes positioning: who is long, how full, what must be sold if price falls. Use it to read the market, not as an entry signal.
+
+**Rerun 27-12-2026 with 5-decimal prices, same params:** average Sharpe per test moves by 0.05 at most in-sample and 0.01 out-of-sample. Still rejected.
+The tables above are the first version, the saved backtests the new one.

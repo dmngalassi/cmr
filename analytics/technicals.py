@@ -100,7 +100,7 @@ def run_technicals_calc(
                             min_periods=period,
                         ).mean()
                     )
-                    .round(3)
+                    .round(5)
                     .to_numpy()
                 )
 
@@ -158,7 +158,7 @@ def run_technicals_calc(
             for component, values in macd_outputs.items():
                 result = data[STANDARD_COLUMNS].copy()
                 result["asof"] = asof
-                result["value"] = values.round(3).to_numpy()
+                result["value"] = values.round(5).to_numpy()
 
                 output_path = (
                     get_px_root(root, source)

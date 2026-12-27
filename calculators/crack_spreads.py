@@ -36,40 +36,29 @@ def run_crack_spreads(source: str = "live", spreads: list[str] | None = None):
     for spread_name, spread_config in crack_config.items():
         print(f"\nCalculating crack spread {spread_name}...")
 
-        legs = list(spread_config["legs"].items())
-        if len(legs) != 2:
+        legs = spread_config["legs"]
+        if len(legs) < 2:
             raise ValueError(
-                f"{spread_name} must have exactly two legs; found {len(legs)}."
+                f"{spread_name} needs at least two legs; found {len(legs)}."
             )
 
-        (first_ticker, first_weight), (second_ticker, second_weight) = legs
-
-        first_path = (
-            get_px_root(first_ticker, source) / "fixed" / "outright.parquet"
-        )
-        second_path = (
-            get_px_root(second_ticker, source) / "fixed" / "outright.parquet"
-        )
-
-        first = pd.read_parquet(first_path)[["valuedate", "matkey", "value"]]
-        second = pd.read_parquet(second_path)[["valuedate", "matkey", "value"]]
-
-        for ticker, df in ((first_ticker, first), (second_ticker, second)):
-            df["matkey"] = df["matkey"].astype(str).str.zfill(6)
-            if df.duplicated(["valuedate", "matkey"]).any():
+        # Join the legs on the same date and contract month (matkey).
+        result = None
+        for ticker in legs:
+            path = get_px_root(ticker, source) / "fixed" / "outright.parquet"
+            leg = pd.read_parquet(path)[["valuedate", "matkey", "value"]]
+            leg["matkey"] = leg["matkey"].astype(str).str.zfill(6)
+            if leg.duplicated(["valuedate", "matkey"]).any():
                 raise ValueError(
                     f"{ticker} outright has duplicate valuedate/matkey rows."
                 )
-
-        first = first.rename(columns={"value": f"value_{first_ticker}"})
-        second = second.rename(columns={"value": f"value_{second_ticker}"})
-
-        result = first.merge(
-            second,
-            on=["valuedate", "matkey"],
-            how="inner",
-            validate="one_to_one",
-        )
+            leg = leg.rename(columns={"value": f"value_{ticker}"})
+            result = leg if result is None else result.merge(
+                leg,
+                on=["valuedate", "matkey"],
+                how="inner",
+                validate="one_to_one",
+            )
 
         if result.empty:
             print(f"{spread_name}: no matching date/maturity rows; skipped.")
@@ -82,9 +71,9 @@ def run_crack_spreads(source: str = "live", spreads: list[str] | None = None):
         result = result.sort_values(["_valuedate", "_maturity"]).copy()
 
         result["mseries"] = result.groupby("valuedate").cumcount() + 1
-        result["value"] = (
-            first_weight * pd.to_numeric(result[f"value_{first_ticker}"])
-            + second_weight * pd.to_numeric(result[f"value_{second_ticker}"])
+        result["value"] = sum(
+            weight * pd.to_numeric(result[f"value_{ticker}"])
+            for ticker, weight in legs.items()
         ).round(3)
         result["asof"] = asof
         result["type"] = "outright"
@@ -109,11 +98,8 @@ def run_crack_spreads(source: str = "live", spreads: list[str] | None = None):
             STANDARD_COLUMNS,
         )
 
-        print(
-            f"{spread_name}: saved {len(result):,} rows "
-            f"({first_ticker} {first_weight:+g}, "
-            f"{second_ticker} {second_weight:+g}) to {saved_path}"
-        )
+        formula = ", ".join(f"{ticker} {weight:+g}" for ticker, weight in legs.items())
+        print(f"{spread_name}: saved {len(result):,} rows ({formula}) to {saved_path}")
 
 
 if __name__ == "__main__":

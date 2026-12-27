@@ -1,29 +1,29 @@
 time_spreads:
   ts12:
-    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     method: sliding_mseries
     near_start: 1
     far_start: 2
 
   ts14:
-    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     method: sliding_mseries
     near_start: 1
     far_start: 4
 
   ts26:
-    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     method: sliding_mseries
     near_start: 2
     far_start: 6
 
   tsJJ:
-    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     method: calendar_month
     month: 6
 
   tsDD:
-    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     method: calendar_month
     month: 12
 
@@ -48,6 +48,23 @@ crack_spreads:
   HO_CL:
     legs:
       HO: 42
+      CL: -1
+    uom: USD/bbl
+    align_by: matkey
+    roll_expiry: earliest_leg
+
+  RB_HO:
+    legs:
+      RB: 42
+      HO: -42
+    uom: USD/bbl
+    align_by: matkey
+    roll_expiry: earliest_leg
+
+  CRACK_321:                  # (2 x 42 RB + 1 x 42 HO - 3 CL) / 3, per barrel of crude
+    legs:
+      RB: 28
+      HO: 14
       CL: -1
     uom: USD/bbl
     align_by: matkey

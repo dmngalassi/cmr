@@ -103,3 +103,7 @@ Pass: positive on both margins, average Sharpe at least 0.24 (early) and 0.28 (l
 - Only `switch_zero_early_*` and `switch_zero_late_*` have out-of-sample revealed.
 - `backtest/report.py` and the dashboard show Sharpe ratios closer to zero than here: they also count the flat days from 2014 to January 2018.
 - Run again: `run_strategies("margin")`. It is not in the default run.
+- Since 27-12-2026 RB_HO and CRACK_321 are built by the daily run from the fixed prices. The first version of RB_HO used RB and HO radj,
+  rounded to 3 decimals in USD/gal (up to 0.08 USD/bbl a day). With the new prices the decision does not change: average in-sample Sharpe moves by
+  0.02 per test (largest 0.12), the four out-of-sample lines by 0.01 at most. The tables above are the first version, the saved backtests the new one
+  (prices with 5 decimals).

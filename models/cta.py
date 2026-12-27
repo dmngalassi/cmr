@@ -39,7 +39,7 @@ from utils.paths import get_config_root, get_data_root
 from utils.savers import save_formatted_parquet
 
 
-# Tolerance vs the stored vol file (values there are rounded to 3 dp).
+# Tolerance vs the stored vol file (values there are rounded to 5 dp).
 SIGMA_FILE_TOL = 0.001
 # Ladder self-check: scenario at the real next settle must equal the real next index.
 LADDER_CHECK_TOL = 1e-6

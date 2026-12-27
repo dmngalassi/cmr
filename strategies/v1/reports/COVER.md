@@ -114,3 +114,5 @@ Changed after seeing the results above, for a timing reason. Everything else, pa
 
 Still rejected, out-of-sample still closed. Checked: no entry before its report is out (1,210 entries), and no entry
 after a stop without a new report (239 stops). Daily settles cannot test an entry right at 16:30.
+
+**Rerun 27-12-2026 with 5-decimal prices, same params:** no Sharpe moves by more than 0.002. Still rejected.

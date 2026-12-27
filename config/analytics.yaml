@@ -2,18 +2,18 @@ metrics:
   volatility:
     source_layer: radj
     windows: [10, 60, 90]   # rolling windows, trading days; first = dashboard default
-    roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     datasets: [outright, ts12, ts14, ts26]
 
   historical_var:
     source_layer: radj
     windows: [10, 30, 60, 90]   # rolling windows, trading days; first = dashboard default
-    roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+    roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     datasets: [outright, ts12, ts14, ts26]
 
 technical_indicators:
   source_layer: radj
-  roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL]
+  roots: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
   datasets: [outright, ts12, ts14, ts26]
 
   sma:

@@ -130,7 +130,7 @@ def calculate_time_spreads(
                     "type": spread_name,
                     "matkey": near_matkey,
                     "mseries": spread_mseries,
-                    "value": round(float(near_value) - float(far_value), 3),
+                    "value": round(float(near_value) - float(far_value), 5),
                     "uom": near["uom"],
                 }
             )

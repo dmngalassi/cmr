@@ -20,56 +20,15 @@ Output, one row per trading day (made-up numbers):
 `hold` = side while the signal is on (its end closes the trade), `signal` = days when we can enter,
 `report` = number of the episode: after a stop the engine waits for the next one.
 
-The spreads traded are not in the daily run: build_traded_prices() writes their radj and VaR layers to
-data/prices/live/{RB_HO,CRACK_321}/, rebuilt from the live prices every time the signals run.
+RB_HO and CRACK_321 are built by the daily run (config/spreads.yaml, crack_spreads).
 """
 
 import numpy as np
 import pandas as pd
 
-from backtest.io import DATE_FORMAT, load_px, save_table
+from backtest.io import DATE_FORMAT, load_px
 from strategies.v1.stocks import load_weekly, seasonal_median, stamp_on_trading_days
-from utils.paths import get_data_root, get_px_root
-
-
-PX_COLUMNS = ["valuedate", "asof", "type", "matkey", "mseries", "value", "uom"]
-# Traded spread, USD/bbl = sum of weight x leg (all legs roll on the same day within a spread).
-SPREADS = {
-    "RB_HO": {"RB": 42.0, "HO": -42.0},
-    "CRACK_321": {"RB_CL": 2 / 3, "HO_CL": 1 / 3},
-}
-VAR_WINDOW = 90
-
-
-# ---------------------------------------------------------------------------
-# Prices of the traded spreads
-# ---------------------------------------------------------------------------
-
-def build_traded_prices(ticker: str, source: str = "live"):
-    """Write radj and var90 of one spread, same format as the daily price layers."""
-    legs = [
-        load_px(leg, source, "radj", "outright").set_index(["_date", "mseries"])[["matkey", "value"]]
-        for leg in SPREADS[ticker]
-    ]
-    first, second = legs
-    weight_1, weight_2 = SPREADS[ticker].values()
-    both = first.join(second, rsuffix="_2", how="inner").dropna()
-    if (both["matkey"] != both["matkey_2"]).any():
-        raise ValueError(f"{ticker}: the legs hold different contracts on the same day.")
-    both["value"] = weight_1 * both["value"] + weight_2 * both["value_2"]
-
-    data = both.reset_index().sort_values(["mseries", "_date"])
-    change = data.groupby("mseries")["value"].diff()
-    var = change.groupby(data["mseries"]).transform(lambda s: -s.rolling(VAR_WINDOW).quantile(0.05))
-    data = data.assign(
-        valuedate=data["_date"].dt.strftime(DATE_FORMAT),
-        asof=pd.Timestamp.today().strftime(DATE_FORMAT), type="spread", uom="USD/bbl",
-        var=var.clip(lower=0).round(3),
-    )
-    root = get_px_root(ticker, source)
-    save_table(data, root / "radj" / "outright.parquet", PX_COLUMNS)
-    risk = data.dropna(subset=["var"]).drop(columns="value").rename(columns={"var": "value"})
-    save_table(risk, root / "var" / f"var{VAR_WINDOW}" / "outright.parquet", PX_COLUMNS)
+from utils.paths import get_data_root
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +116,6 @@ def build_margin(ticker: str, source: str, params: dict) -> pd.DataFrame:
     """Daily signal of one test: _date, mseries, matkey, signal_value, signal, hold, report."""
     p = params["params"]
     window = int(p["window"])
-    build_traded_prices(ticker, source)
     out = (
         load_px(ticker, source, "radj", "outright")
         .query("mseries == @p['mseries']")[["_date", "mseries", "matkey", "value"]]
