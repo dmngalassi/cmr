@@ -18,7 +18,8 @@ PX_DIRS = PRICE_SOURCES  # backward-compatible name (keys = source names)
 
 DATE_FORMAT = "%d-%m-%Y"
 # How fills are simulated is not a choice of the strategy: it can change after the OOS reveal.
-EXECUTION_KEYS = {"stop_fill", "stop_slippage"}
+# curve_legs only says where the price of the dataset comes from (saved layer or built on the fly).
+EXECUTION_KEYS = {"stop_fill", "stop_slippage", "curve_legs"}
 EXIT_KEYS = {"sl_var", "tp_var", "max_hold", "exit_on_flip"}  # null = that exit is off
 
 
@@ -156,9 +157,9 @@ def load_px(ticker: str, source: str, layer: str, dataset: str) -> pd.DataFrame:
 def load_traded(ticker: str, source: str, params: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     """radj price and VaR of what a param_set trades, both in the load_px format.
 
-    Normally the saved layers of its dataset. With `curve_legs: [near, far]` the calendar spread is built
-    here from the radj outrights: mseries and matkey of the near leg, VaR = 95% 1-day historical.
-    Example, legs [1, 12]: M1 70.10, M12 66.40 -> M1-M12 = 3.70; 5% worst day of the last 90 = -0.62 -> VaR 0.62
+    Normally the saved layers of its dataset. With `curve_legs: [near, far]` (only M1-M6 today) the calendar
+    spread is built here from the radj outrights: mseries and matkey of the near leg, VaR = 95% 1-day historical.
+    Example, legs [1, 6]: M1 70.10, M6 68.00 -> M1-M6 = 2.10; 5% worst day of the last 90 = -0.45 -> VaR 0.45
     """
     var_parameter = params["global"]["var_parameter"]
     legs = params["params"].get("curve_legs")

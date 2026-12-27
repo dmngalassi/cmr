@@ -82,5 +82,18 @@ Same signals, same params. The tables above are the old version, the saved backt
 | pair_12m_swing | 0.00 | 0.05 | -0.34 | closed | closed |
 
 - pair_3m_swing still passes and stays probation. OOS net +$0.98M, 71% from 2026, Sharpe 0.29 without Q1 2026.
-- **pair_3m_fast now passes in-sample** (bar 0.4). Same signal as the swing pair, only the exit differs. Out-of-sample not opened.
+- **pair_3m_fast now passes in-sample** (bar 0.4). Same signal as the swing pair, only the exit differs. Out-of-sample opened, see below.
 - Single markets still fail: averages between -0.07 and 0.13, always long 0.39 (fast) and 0.53 (swing).
+
+## Out-of-sample of pair_3m_fast, opened 27-12-2026
+**Pass:** Sharpe **0.48** (bar 0.27), net +$0.99M, 68 trades, 51% winners, max drawdown -$0.58M.
+
+| | 2023 | 2024 | 2025 | 2026 | Sharpe without Q1-26 |
+|---|---|---|---|---|---|
+| pair_3m_fast, net $k | 178 | 447 | 67 | 300 | 0.48 |
+| pair_3m_swing, net $k | -111 | 364 | 36 | 691 | 0.29 |
+
+- Positive every year and it does not depend on Q1 2026. But it made it into the test only after the change of the SL/TP fill.
+- Weekly correlation with pair_3m_swing 0.89: it is one strategy with two exits, not two. They must share one risk budget.
+- Decision: both in `config/survivors.yaml` as probation, half the risk each, so we do not pick the exit after seeing the OOS.
+- HO/CL and HO/RB made $0.98M of the $0.99M, RB/HO lost $0.45M.

@@ -22,6 +22,7 @@ ROLL_FILES = {
     "ts12": "ts12.parquet",
     "ts14": "ts14.parquet",
     "ts26": "ts26.parquet",
+    "ts112": "ts112.parquet",
 }
 
 MAX_MSERIES = 12
@@ -33,7 +34,7 @@ def shift_calendar_for_near_leg(expiries: dict, near_start: int) -> dict:
 
     A row labelled X (near leg = M<near_start>) leaves the front of the spread
     strip when the contract (near_start - 1) months before X rolls out of M1.
-    So X gets that contract's date. near_start = 1 (ts12, ts14): unchanged.
+    So X gets that contract's date. near_start = 1 (ts12, ts14, ts112): unchanged.
     Example ts26 (near_start 2): row Dec-26 gets LTD(Nov-26) -> rolls with Nov-26.
     Matkeys without a predecessor in the calendar keep their own date.
     """

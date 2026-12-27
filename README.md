@@ -53,7 +53,7 @@ Every stage exposes a `run_*()` function; runners call them in dependency order.
 | Fetch | `fetch_finzdata.py` | FinzData returns a rolling window only (free key: last 30 days), so new rows are **appended** to `raw.parquet` (lost rows can't be re-downloaded). A stored `preliminary` row is replaced once the provider publishes it as `final`; nothing else is ever rewritten. |
 | Backup | `utils/backup_drive.py` | Uploads each root's `raw.parquet` to Google Drive `CMR_backup/finzdata/<T>/` (overwrite + dated copy on Mondays). Upload only; skips a file with fewer rows than the Drive copy. A failure only warns. Barchart raw was uploaded once to `CMR_backup/barchart/<T>/`. |
 | Standardize + stitch | `stdize_finzdata.py`, `stitch_live.py` | Raw → standard columns (4 decimals), then Barchart history is stitched in: Barchart wins where both exist, finzdata after 18-12-2026, curve capped at M18, `preliminary` OI/volume rows dropped. |
-| Spreads | `geo_spreads.py`, `crack_spreads.py`, `time_spreads.py` | Locational `B_CL`, cracks `RB_CL`/`HO_CL`/`CRACK_321` and `RB_HO` (USD/gal ×42 → USD/bbl), time spreads `ts12`, `ts14`, `ts26`, `tsJJ`, `tsDD`. |
+| Spreads | `geo_spreads.py`, `crack_spreads.py`, `time_spreads.py` | Locational `B_CL`, cracks `RB_CL`/`HO_CL`/`CRACK_321` and `RB_HO` (USD/gal ×42 → USD/bbl), time spreads `ts12`, `ts14`, `ts26`, `ts112`, `tsJJ`, `tsDD`. |
 | Roll-adjust | `roll_adjust.py` | Roll 3 weekdays (Mon–Fri) before last trade date; spreads roll on the earliest-expiring leg. |
 | Analytics | `var_vol.py`, `technicals.py` | Rolling vol (unannualized std of daily abs changes) and 95% 1-day historical VaR (vol 10/60/90 days, VaR 10/30/60/90); SMA 5/10/20/50, MACD 12/26/9, RSI 14. All from `analytics.yaml`. |
 

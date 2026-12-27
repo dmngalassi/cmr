@@ -52,7 +52,7 @@ strategies/
 | `cover` | `v1/cover.py` | `v1/reports/COVER.md` | none, rejected in-sample (26-12-2026) |
 | `margin` | `v1/margin.py` | `v1/reports/MARGIN.md` | none, rejected out-of-sample (26-12-2026) |
 | `cta` | `v1/cta.py` | `v1/reports/CTA.md` | none, rejected (27-12-2026) |
-| `curve_mom` | `v1/curve_mom.py`, `v1/curve_mom_pairs.py` | `v1/reports/CURVE_MOM.md` | 3-month pair, `PAIR` (probation, paper only) |
+| `curve_mom` | `v1/curve_mom.py`, `v1/curve_mom_pairs.py` | `v1/reports/CURVE_MOM.md` | 3-month pair, `PAIR`, two exits with half the risk each (probation, paper only) |
 | `crack_curve` | `v1/crack_curve.py` | `v1/reports/CRACK_CURVE.md` | M1-M12 on CL and B (probation, paper only) |
 
 **Add a strategy:** report in `v1/reports/` with the frozen rules, builder in `v1/`, one line in
@@ -107,5 +107,5 @@ Outputs: `data/sst/<source>/<T>/<strategy>/<param_set>/{signals,pnl,trades}/<dat
 
 ## 4. Open questions
 1. M2-M6: what is the real bid/ask when traded as one spread? It decides the cost and the 5% rule.
-2. The one-third size per VaR window of the carry survivors is not in the engine yet.
+2. The one-third size per VaR window of the carry survivors and the half size per exit of the pair are not in the engine yet.
 3. Limits on total VaR across open trades.

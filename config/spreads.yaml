@@ -17,6 +17,12 @@ time_spreads:
     near_start: 2
     far_start: 6
 
+  ts112:                      # M1-M12, traded by crack_curve (live only)
+    tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
+    method: sliding_mseries
+    near_start: 1
+    far_start: 12
+
   tsJJ:
     tickers: [CL, B, HO, RB, B_CL, RB_CL, HO_CL, RB_HO, CRACK_321]
     method: calendar_month

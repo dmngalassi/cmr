@@ -277,7 +277,7 @@ strategies:
     param_sets:
       m6_5d_s126_fast_h5: &crack_curve
         dataset: ts16
-        curve_legs: [1, 6]          # M1-M6, built from the radj outrights
+        curve_legs: [1, 6]          # M1-M6 is built from the radj outrights; null = saved layer (ts112)
         var_parameter: var90
         tickers: [CL, B]
         change_days: 5              # rolling change of the crack
@@ -326,39 +326,39 @@ strategies:
       m6_20d_s252_swing_h5: {<<: *crack_curve, change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
       m6_20d_s252_swing_h10: {<<: *crack_curve, change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
       m6_20d_s252_swing_h20: {<<: *crack_curve, change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
-      m12_5d_s126_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
-      m12_5d_s126_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
-      m12_5d_s126_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
-      m12_5d_s126_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
-      m12_5d_s126_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
-      m12_5d_s126_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
-      m12_5d_s252_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
-      m12_5d_s252_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
-      m12_5d_s252_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
-      m12_5d_s252_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
-      m12_5d_s252_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
-      m12_5d_s252_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
-      m12_10d_s126_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
-      m12_10d_s126_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
-      m12_10d_s126_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
-      m12_10d_s126_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
-      m12_10d_s126_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
-      m12_10d_s126_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
-      m12_10d_s252_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
-      m12_10d_s252_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
-      m12_10d_s252_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
-      m12_10d_s252_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
-      m12_10d_s252_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
-      m12_10d_s252_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 10, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
-      m12_20d_s126_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
-      m12_20d_s126_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
-      m12_20d_s126_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
-      m12_20d_s126_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
-      m12_20d_s126_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
-      m12_20d_s126_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
-      m12_20d_s252_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
-      m12_20d_s252_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
-      m12_20d_s252_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
-      m12_20d_s252_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
-      m12_20d_s252_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
-      m12_20d_s252_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: [1, 12], change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
+      m12_5d_s126_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
+      m12_5d_s126_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
+      m12_5d_s126_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
+      m12_5d_s126_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
+      m12_5d_s126_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
+      m12_5d_s126_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
+      m12_5d_s252_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
+      m12_5d_s252_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
+      m12_5d_s252_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
+      m12_5d_s252_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
+      m12_5d_s252_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
+      m12_5d_s252_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
+      m12_10d_s126_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
+      m12_10d_s126_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
+      m12_10d_s126_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
+      m12_10d_s126_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
+      m12_10d_s126_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
+      m12_10d_s126_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
+      m12_10d_s252_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
+      m12_10d_s252_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
+      m12_10d_s252_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
+      m12_10d_s252_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
+      m12_10d_s252_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
+      m12_10d_s252_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 10, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
+      m12_20d_s126_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
+      m12_20d_s126_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
+      m12_20d_s126_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
+      m12_20d_s126_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
+      m12_20d_s126_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
+      m12_20d_s126_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}
+      m12_20d_s252_fast_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 5, exit_on_flip: false}}
+      m12_20d_s252_fast_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 10, exit_on_flip: false}}
+      m12_20d_s252_fast_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, sigma_days: 252, exit: {sl_var: 1.5, tp_var: 1.5, max_hold: 20, exit_on_flip: false}}
+      m12_20d_s252_swing_h5: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 5, exit_on_flip: false}}
+      m12_20d_s252_swing_h10: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 10, exit_on_flip: false}}
+      m12_20d_s252_swing_h20: {<<: *crack_curve, dataset: ts112, curve_legs: null, change_days: 20, sigma_days: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: 20, exit_on_flip: false}}

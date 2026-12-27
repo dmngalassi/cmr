@@ -4,8 +4,8 @@
     signal value = crack change / standard deviation of the same change over the last `sigma_days` days
     > +threshold: buy the spread (long near leg, short far leg) | < -threshold: sell it
 
-The spread is `curve_legs` in config/strategies.yaml, [1, 12] = M1-M12. The same WTI crack drives WTI and Brent.
-Price and VaR of the spread: backtest.io.load_traded. The one-day lag is in the engine.
+The spread is `dataset` in config/strategies.yaml: ts112 (M1-M12) comes from the price pipeline, ts16 (M1-M6) is
+built by backtest.io.load_traded. The same WTI crack drives WTI and Brent. The one-day lag is in the engine.
 
 Example with made-up numbers, 5 days and 252 days of sigma:
     the crack goes from 18.0 to 21.0 $/bbl in 5 days -> change +3.0
@@ -24,6 +24,7 @@ from backtest.io import DATE_FORMAT, load_px, load_traded
 
 CRACK_WEIGHTS = {"CL": -1.0, "RB": 42 * 2 / 3, "HO": 42 / 3}   # 3-2-1 per barrel of crude, products in USD/gal
 CRACK_MSERIES = 2
+HELD_MSERIES = 1          # spreads are labelled by their near leg: 1 = M1-M12 or M1-M6
 
 
 def crack_changes(source: str) -> pd.Series:
@@ -55,7 +56,8 @@ def build_crack_curve(ticker: str, source: str, params: dict) -> pd.DataFrame:
     value = change / sigma
 
     spread, _ = load_traded(ticker, source, params)
-    out = spread[["_date", "mseries", "matkey"]].copy()
+    out = spread.loc[spread["mseries"] == HELD_MSERIES, ["_date", "mseries", "matkey"]]
+    out = out.sort_values("_date").reset_index(drop=True)
     value = value.reindex(pd.DatetimeIndex(out["_date"]), method="ffill").to_numpy()   # Brent trades on US holidays
 
     start = pd.to_datetime(p["start"], format=DATE_FORMAT)     # same first day for every test
