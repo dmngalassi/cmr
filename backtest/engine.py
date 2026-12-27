@@ -15,7 +15,7 @@ global max_cost_pct_var (round-trip cost as a share of the 1-day risk).
 No entry on the same day as an exit; re-entry from the next settle.
 Signals with a `report` column (id of the report in use): after an SL no new entry
 until the report changes.
-Fill of SL and TP (param_set stop_fill, default "settle"):
+Fill of SL and TP (global stop_fill):
     "settle" -> out at the settle of the day the level is passed (results before 27-12-2026).
     "level"  -> out at the SL/TP level itself, as a resting order would; an SL also pays
                 stop_slippage (price units). A level touched and lost before the settle is not seen.
@@ -118,10 +118,10 @@ def simulate_series(series: pd.DataFrame, params: dict) -> tuple[list, list, int
     if roll_mode not in ("exit", "same_day"):
         raise ValueError(f"Unknown roll_mode '{roll_mode}' (exit | same_day).")
 
-    stop_fill = params["params"].get("stop_fill", "settle")
+    stop_fill = g.get("stop_fill", "settle")
     if stop_fill not in ("settle", "level"):
         raise ValueError(f"Unknown stop_fill '{stop_fill}' (settle | level).")
-    slippage = float(params["params"].get("stop_slippage", 0.0))
+    slippage = float((g.get("stop_slippage") or {}).get(ticker, 0.0))
 
     daily, trades = [], []
     blocked = 0                # entries skipped by the cost filter

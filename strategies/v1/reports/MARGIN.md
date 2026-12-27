@@ -107,3 +107,18 @@ Pass: positive on both margins, average Sharpe at least 0.24 (early) and 0.28 (l
   rounded to 3 decimals in USD/gal (up to 0.08 USD/bbl a day). With the new prices the decision does not change: average in-sample Sharpe moves by
   0.02 per test (largest 0.12), the four out-of-sample lines by 0.01 at most. The tables above are the first version, the saved backtests the new one
   (prices with 5 decimals).
+
+## Retest 27-12-2026: SL and TP filled at the level
+Until now a trade past its SL or TP was closed at the settle. Now it is closed at the level, and a stop pays 0.05 USD/bbl of slippage.
+Same signals, same params. The tables above are the old version, the saved backtests the new one
+(old ones in `data/_archive/sst_exit_at_settle_2026-12-27/`).
+
+| Switch zero, IS average of the two margins | Old | New | Benchmark new | Pass |
+|---|---|---|---|---|
+| early | 0.47 | 0.47 | 0.02 | yes, as before |
+| confirmed | 0.44 | 0.36 | 0.13 | **now yes**: $0.24M without its best year (was -0.13) |
+| late | 0.64 | 0.55 | 0.32 | yes, as before |
+
+- Out-of-sample of the opened lines: early -0.04 (WTI) and -0.21 (Mars), late 0.48 and -0.21. Both still fail.
+- Confirmed is the same idea with another entry, and passes by little. Its out-of-sample stays closed. Strategy still rejected.
+- All the others still fail.

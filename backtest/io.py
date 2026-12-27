@@ -17,6 +17,8 @@ from utils.savers import save_formatted_parquet
 PX_DIRS = PRICE_SOURCES  # backward-compatible name (keys = source names)
 
 DATE_FORMAT = "%d-%m-%Y"
+# How fills are simulated is not a choice of the strategy: it can change after the OOS reveal.
+EXECUTION_KEYS = {"stop_fill", "stop_slippage"}
 EXIT_KEYS = {"sl_var", "tp_var", "max_hold", "exit_on_flip"}  # null = that exit is off
 
 
@@ -99,7 +101,8 @@ def write_params_snapshot(params: dict, source: str, ticker: str) -> Path:
     In-sample iteration is free: changed params simply overwrite the
     snapshot. The only block: once OOS has been revealed for this
     param_set (oos_revealed.yaml written by the report), its params are
-    frozen; a changed version needs a new param_set name.
+    frozen; a changed version needs a new param_set name. EXECUTION_KEYS
+    are the exception: they only update the snapshot.
     """
     folder = sst_dir(source, ticker, params["strategy"], params["param_set"])
     path = folder / "params.yaml"
@@ -109,18 +112,26 @@ def write_params_snapshot(params: dict, source: str, ticker: str) -> Path:
             existing = yaml.safe_load(file)
         if existing == params:
             return path
-        if (folder / "oos_revealed.yaml").exists():
+        if (folder / "oos_revealed.yaml").exists() and _strategy_choices(existing) != _strategy_choices(params):
             raise ValueError(
                 f"OOS was already revealed for {params['strategy']}/"
                 f"{params['param_set']} ({ticker}): its params are frozen. "
                 "Copy it under a new param_set name in strategies.yaml."
             )
-        print(f"{ticker} {params['param_set']}: params changed, snapshot updated (IS only so far).")
+        print(f"{ticker} {params['param_set']}: params changed, snapshot updated.")
 
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as file:
         yaml.safe_dump(params, file, sort_keys=False)
     return path
+
+
+def _strategy_choices(params: dict) -> dict:
+    """The snapshot without the EXECUTION_KEYS."""
+    out = dict(params)
+    for block in ("global", "params"):
+        out[block] = {key: value for key, value in params[block].items() if key not in EXECUTION_KEYS}
+    return out
 
 
 def load_px(ticker: str, source: str, layer: str, dataset: str) -> pd.DataFrame:

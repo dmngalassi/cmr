@@ -116,3 +116,10 @@ Still rejected, out-of-sample still closed. Checked: no entry before its report 
 after a stop without a new report (239 stops). Daily settles cannot test an entry right at 16:30.
 
 **Rerun 27-12-2026 with 5-decimal prices, same params:** no Sharpe moves by more than 0.002. Still rejected.
+
+## Retest 27-12-2026: SL and TP filled at the level
+Until now a trade past its SL or TP was closed at the settle. Now it is closed at the level, and a stop pays 0.05 USD/bbl of slippage.
+Same signals, same params. The tables above are the old version, the saved backtests the new one
+(old ones in `data/_archive/sst_exit_at_settle_2026-12-27/`).
+
+All 9 ideas still fail: average Sharpe between -0.25 and -0.05, RB-CL negative in 8 of 9. Out-of-sample still closed.

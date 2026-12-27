@@ -31,6 +31,13 @@ global:
   # Liquidity cap on lots per trade (desk estimate, all datasets).
   max_lots: {CL: 1000, B: 1000, RB: 500, HO: 500, RB_CL: 250, HO_CL: 250}
 
+  # Fill of SL and TP (27-12-2026, all strategies): level = out at the SL/TP level when the settle is
+  # beyond it, as a resting order would; settle = out at that settle (every result before 27-12-2026,
+  # saved in data/_archive/sst_exit_at_settle_2026-12-27). An SL also pays the slippage:
+  # 0.05 USD/bbl, in the price's uom (RB/HO 0.05 / 42 = 0.0012 USD/gal), per leg on the RB/HO/CL/B pairs.
+  stop_fill: level
+  stop_slippage: {CL: 0.05, B: 0.05, RB: 0.0012, HO: 0.0012, RB_CL: 0.05, HO_CL: 0.05, RB_HO: 0.05, CRACK_321: 0.05}
+
 # Roll: by default (roll_mode: exit) positions close on the roll (radj matkey
 # change), re-entry from the next settle if the signal is still on (r2v).
 # roll_mode: same_day carries the position into the new contract (tf/mom/mr).
@@ -278,8 +285,6 @@ strategies:
         threshold: 1.0
         start: 01-04-2016           # same first day for every set
         roll_mode: same_day         # roll the position, do not close it
-        stop_fill: level            # SL/TP filled at the level, not at the settle
-        stop_slippage: 0.05         # USD/bbl, stop only (assumption, 27-12-2026)
         instrument:
           budget_var_usd: {ts16: 100000, ts112: 100000}
           legs_per_dataset: {ts16: 2, ts112: 2}

@@ -92,3 +92,16 @@ The CTA model describes positioning: who is long, how full, what must be sold if
 
 **Rerun 27-12-2026 with 5-decimal prices, same params:** average Sharpe per test moves by 0.05 at most in-sample and 0.01 out-of-sample. Still rejected.
 The tables above are the first version, the saved backtests the new one.
+
+## Retest 27-12-2026: SL and TP filled at the level
+Until now a trade past its SL or TP was closed at the settle. Now it is closed at the level, and a stop pays 0.05 USD/bbl of slippage.
+Same signals, same params. The tables above are the old version, the saved backtests the new one
+(old ones in `data/_archive/sst_exit_at_settle_2026-12-27/`).
+
+| Average Sharpe of the 4 tickers | IS old | IS new | OOS old | OOS new |
+|---|---|---|---|---|
+| T1a fast | 0.56 | 0.47 | -0.29 | -0.35 |
+| T1a swing | 0.76 | 0.72 | -0.43 | -0.44 |
+| T3 fast | 0.41 | 0.42 | 0.18 | 0.17 |
+
+No verdict changes. No filter beats T1a with the same exit by the rules, family R still fails in-sample. Still rejected.

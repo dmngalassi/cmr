@@ -68,3 +68,19 @@ Sharpe **0.46** (bar 0.22), net +$1.08M, 62 trades, 52% winners, max drawdown -$
     python -c "from runners.run_strategies import run_strategies; run_strategies('curve_mom')"
     python -m strategies.v1.curve_mom_pairs
 The second one runs `pair_3m_swing` to the latest settle (OOS revealed 27-12-2026) and the others in-sample only.
+
+## Retest 27-12-2026: SL and TP filled at the level
+Until now a trade past its SL or TP was closed at the settle. Now it is closed at the level, and a stop pays 0.05 USD/bbl of slippage.
+Same signals, same params. The tables above are the old version, the saved backtests the new one
+(old ones in `data/_archive/sst_exit_at_settle_2026-12-27/`).
+
+| | IS old | IS new | Without best year | OOS old | OOS new |
+|---|---|---|---|---|---|
+| **pair_3m_swing** | 0.45 | **0.57** | 0.57 | 0.46 | **0.42** |
+| pair_3m_fast | 0.38 | **0.54** | 0.48 | closed | closed |
+| pair_12m_fast | 0.02 | 0.25 | -0.03 | closed | closed |
+| pair_12m_swing | 0.00 | 0.05 | -0.34 | closed | closed |
+
+- pair_3m_swing still passes and stays probation. OOS net +$0.98M, 71% from 2026, Sharpe 0.29 without Q1 2026.
+- **pair_3m_fast now passes in-sample** (bar 0.4). Same signal as the swing pair, only the exit differs. Out-of-sample not opened.
+- Single markets still fail: averages between -0.07 and 0.13, always long 0.39 (fast) and 0.53 (swing).

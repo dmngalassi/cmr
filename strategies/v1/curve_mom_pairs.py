@@ -4,6 +4,7 @@ The engine trades one instrument at a time, so the pair has its own small simula
 and costs are those of backtest/engine.py: signal at settle t, entry at t+1, 1-day VaR budget per leg,
 1 tick per side and per leg, no entry on the day of an exit.
     exit: pair P&L beyond +-k times the budget of ONE leg, or the first roll of the two contracts.
+    With the global stop_fill "level" the pair closes exactly at +-k, and a stop pays the slippage on both legs.
 
 Example with made-up numbers: HO +0.038, CL +0.016, B +0.008, RB -0.014 -> long HO M2, short RB M2
     fast exit: closed when the two legs together make or lose $150k (1.5 x $100k)
@@ -93,6 +94,11 @@ def simulate_pairs(panel: dict[str, pd.DataFrame], params: dict) -> tuple[pd.Dat
             rolled = any(matkey[t].iloc[i] != pos["matkey"][t] for t in pos["lots"])
             reason = ("SL" if pos["gross"] <= -stop else "TP" if pos["gross"] >= target
                       else "ROLL" if rolled else None)
+            if g.get("stop_fill") == "level" and reason in ("SL", "TP"):
+                slippage = sum(abs(n) * g["stop_slippage"][t] * size[t] for t, n in pos["lots"].items())
+                correction = (target if reason == "TP" else -stop - slippage) - pos["gross"]
+                gross += correction
+                pos["gross"] += correction
             if reason:
                 cost = pos["cost_side"]
                 trades.append(_trade(pos, dates[i], reason, 2 * cost))

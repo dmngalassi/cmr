@@ -87,9 +87,10 @@ Outputs: `data/sst/<source>/<T>/<strategy>/<param_set>/{signals,pnl,trades}/<dat
 ### Exits
 - Each param_set defines its own `exit` block with all four keys (null = off): `sl_var`, `tp_var`,
   `max_hold`, `exit_on_flip`. There are no shared profiles.
-- Checked on settles, in this order: SL, TP, MAXHOLD, ROLL, FLIP. Gaps through a stop are kept.
-- SL and TP are filled at the settle by default. With `stop_fill: level` they are filled at the level itself, and a
-  stop also pays `stop_slippage`. Only `crack_curve` uses it so far: the older sets still have to be retested.
+- Checked on settles, in this order: SL, TP, MAXHOLD, ROLL, FLIP. 
+- When the settle is beyond SL or TP, the trade is closed at the level itself and a stop pays 0.05 USD/bbl of slippage
+  (`stop_fill`, `stop_slippage`, since 27-12-2026). Two limits: a gap through the stop overnight is not charged, and
+  a level touched during the day and lost before the settle is not seen. Before, exits were at the settle.
 - ROLL: the trade closes when the held contract changes, 3 weekdays before the last trade date of the front.
   With `roll_mode: same_day` the position is rolled instead.
 - No entry on the day of an exit. From the next settle we go back in if the signal is still on.

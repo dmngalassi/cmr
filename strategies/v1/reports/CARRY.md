@@ -77,3 +77,20 @@ error 1% of a daily move on outrights, 8% on M1-M2, 4% on M2-M6. Now 5 decimals.
 - VaR 30/60/90 together: HO OOS 1.14 (was 1.10), B OOS 0.34 (was 0.43). Without Q1 2026 B is at -0.08 in both.
 - B v60 fell because of one take profit. Entry 03-03-2026, VaR 1.7735 instead of 1.773: target 2.66025 instead of 2.6595 USD/bbl, the move on
   05-03 was 2.66. The trade closed a day later and the next entries shifted by a day, one into a stop. Do not trust small Sharpe differences on B.
+
+## Retest 27-12-2026: SL and TP filled at the level
+Until now a trade past its SL or TP was closed at the settle. Now it is closed at the level, and a stop pays 0.05 USD/bbl of slippage.
+Same signals, same params. The tables above are the old version, the saved backtests the new one
+(old ones in `data/_archive/sst_exit_at_settle_2026-12-27/`).
+
+| | IS old | IS new | OOS old | OOS new | OOS new without Q1-26 |
+|---|---|---|---|---|---|
+| HO, VaR 30/60/90 together | 0.92 | **0.71** | 1.14 | **0.73** | 0.68 |
+| B, VaR 30/60/90 together | 0.92 | **0.95** | 0.34 | **0.26** | -0.08 |
+| CL, VaR 30/60/90 together | 0.24 | 0.11 | -0.74 | -0.64 | -0.73 |
+| RB, VaR 30/60/90 together | -0.45 | -0.38 | 0.26 | 0.24 | 0.34 |
+
+- HO stays candidate: positive every year (+118, +520, +153, +901 $k), but 2023 and 2025 are now thin. B stays tracking.
+- M2 quartiles, all 16 lines together: IS 0.47, OOS 0.37 (was 0.60 and 0.47). Still passes.
+- In-sample two ideas that passed now fail: M2 fixed with stocks and M2-M6 quartiles with stocks. 5 of 8 pass. None becomes a new pass.
+- Median in-sample Sharpe by idea is lower everywhere: 0.22 for M2 quartiles, 0.04 or less for the others.
