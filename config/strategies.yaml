@@ -239,3 +239,26 @@ strategies:
       r4_swing: {<<: *cta_r, trigger: closing, exit: *cta_swing}
       r5_fast: {<<: *cta_r, ruler: rank, trigger: closing, exit: *cta_fast}
       r5_swing: {<<: *cta_r, ruler: rank, trigger: closing, exit: *cta_swing}
+
+  # Curve momentum on M2 outrights (strategies/v1/curve_mom.py). Grid frozen 27-12-2026 before any run.
+  # Names: <rule>_<window>_<exit>, fast = +-1.5 VaR90, swing = +-3 VaR90, both held to the roll at most
+  #   own  = each market alone: long if M1 gained on M2 over the window, short if it lost
+  #   long = benchmark, always long on the same allowed days
+  # The pairs (long the strongest, short the weakest) reuse the own_* sets: strategies/v1/curve_mom_pairs.py
+  curve_mom:
+    param_sets:
+      own_3m_fast: &curve_mom
+        dataset: outright
+        var_parameter: var90
+        tickers: [CL, B, HO, RB]
+        rule: own
+        window: 63                  # trading days
+        start: 14-12-2015           # first day with a 12-month signal on every ticker
+        no_entry_days: 5            # weekdays before the roll without new entries
+        shadow_months: {RB: [4, 10]}   # M2 = Apr or Oct: M1/M2 are different gasoline grades
+        exit: {sl_var: 1.5, tp_var: 1.5, max_hold: null, exit_on_flip: false}
+      own_3m_swing: {<<: *curve_mom, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: null, exit_on_flip: false}}
+      own_12m_fast: {<<: *curve_mom, window: 252}
+      own_12m_swing: {<<: *curve_mom, window: 252, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: null, exit_on_flip: false}}
+      long_fast: {<<: *curve_mom, rule: long}
+      long_swing: {<<: *curve_mom, rule: long, exit: {sl_var: 3.0, tp_var: 3.0, max_hold: null, exit_on_flip: false}}

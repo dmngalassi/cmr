@@ -290,6 +290,36 @@ def _chart_pnl_by_year_side(pnl: pd.DataFrame):
     st.plotly_chart(fig, use_container_width=True)
 
 
+def _render_pair_breakdown(pnl: pd.DataFrame, trades: pd.DataFrame):
+    """Pairs (long one market, short another): by exit reason, by year and by pair."""
+    aggregates = dict(trades=("trade_id", "count"), net_pnl=("net_pnl", "sum"),
+                      hit_rate=("net_pnl", lambda s: (s > 0).mean()), avg_days=("days_held", "mean"))
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("By pair")
+        names = "long " + trades["long"] + " / short " + trades["short"]
+        by_pair = trades.groupby(names.rename("pair")).agg(**aggregates).round(2)
+        st.dataframe(by_pair.sort_values("net_pnl", ascending=False), use_container_width=True)
+    with c2:
+        st.subheader("By exit reason")
+        st.dataframe(trades.groupby("exit_reason").agg(**aggregates).round(2), use_container_width=True)
+
+    st.subheader("Net PnL by year")
+    by_year = pnl.groupby(pnl["valuedate"].dt.year)["net_pnl"].sum()
+    fig = go.Figure(go.Bar(
+        x=by_year.index.astype(str), y=by_year.values,
+        marker_color=["#2ca02c" if v >= 0 else "#d62728" for v in by_year.values],
+    ))
+    fig.update_layout(height=320, yaxis_tickformat=",.0f", margin=dict(t=20))
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("Trades")
+    show = trades.copy()
+    for column in ("entry_date", "exit_date"):
+        show[column] = show[column].dt.strftime("%d-%m-%Y")
+    st.dataframe(show, use_container_width=True, hide_index=True)
+
+
 # ---------------------------------------------------------------------------
 # Section
 # ---------------------------------------------------------------------------
@@ -424,6 +454,11 @@ def render_sst_results_section():
 
     # --- Equity
     _chart_equity(pnl, f"{ticker} {strategy}/{param_set} {dataset} M{mseries} — equity ({sample})")
+
+    # A pair has two legs in two markets: no single price, season or side to show.
+    if "long" in trades.columns:
+        _render_pair_breakdown(pnl, trades)
+        return
 
     # --- Trades on price
     price_path = get_px_root(ticker, source) / "radj" / f"{dataset}.parquet"

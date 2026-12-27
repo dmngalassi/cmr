@@ -38,6 +38,8 @@ strategies/
         margin.py       refinery margin signals on RB-HO and the 3-2-1
         margin_checks.py  correlation with cracks and reaction delay of refiners
         cta.py          CTA flow signals on outrights
+        curve_mom.py    curve momentum signals on outrights
+        curve_mom_pairs.py  relative version: long the strongest market, short the weakest
         stocks.py       EIA weekly series: seasonal norm, release dates
         reports/        one .md per strategy: idea, frozen rules, results, decision
     v0/                 archive
@@ -49,6 +51,7 @@ strategies/
 | `cover` | `v1/cover.py` | `v1/reports/COVER.md` | none, rejected in-sample (26-12-2026) |
 | `margin` | `v1/margin.py` | `v1/reports/MARGIN.md` | none, rejected out-of-sample (26-12-2026) |
 | `cta` | `v1/cta.py` | `v1/reports/CTA.md` | none, rejected (27-12-2026) |
+| `curve_mom` | `v1/curve_mom.py`, `v1/curve_mom_pairs.py` | `v1/reports/CURVE_MOM.md` | 3-month pair, `PAIR` (probation, paper only) |
 
 **Add a strategy:** report in `v1/reports/` with the frozen rules, builder in `v1/`, one line in
 `signals.py`, a block in `config/strategies.yaml`, then its name in `runners/run_strategies.py`.
