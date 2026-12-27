@@ -13,11 +13,15 @@ release_date (CFTC) = first match of (see cftc_release_map):
     1. config/cot_release_dates.csv   weeks published off schedule (holidays, shutdowns, ION 2023)
     2. api_created_at in raw          day the CFTC loaded the row (API system field :created_at)
     3. as-of + release_lag_days       normal weeks
+release_date (ICE Brent) = Friday, unless a run after that Friday looked and the report was not there
+    yet: then the day our daily run first got it (see ice_release_map, data/cot/ice/fetch_log.csv).
 
 Outputs:
     data/cot/cftc/raw.parquet         CFTC API rows as received (all columns, strings) + fetched_at.
     data/cot/ice/raw.parquet          ICE CSV rows of the configured markets as received (all
                                       columns, strings) + fetched_at + source_url.
+    data/cot/ice/fetch_log.csv        one line per successful ICE download: fetched_at, last as-of
+                                      date in the file. Append-only.
         Both raws are APPEND-ONLY: rows already stored are never rewritten.
         Re-sent weeks with different numbers are logged, not applied.
     data/cot/cftc/disagg_fut.parquet  clean long table, rebuilt from BOTH raws on every run:
@@ -281,6 +285,51 @@ def ice_years_to_fetch(icfg: dict, raw_path) -> list[int]:
     return [y for y in years if y not in stored_years or y >= latest]
 
 
+def ice_log_path():
+    return ice_dir() / "fetch_log.csv"
+
+
+def log_ice_fetch(new: pd.DataFrame) -> None:
+    """Append one line: when we looked at ICE and the newest as-of date that was there."""
+    path = ice_log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    latest = pd.to_datetime(_ice_dates(new)).max().strftime(DATE_FORMAT)
+    line = pd.DataFrame({"fetched_at": [datetime.now().strftime("%d-%m-%Y %H:%M:%S")],
+                         "latest_valuedate": [latest]})
+    line.to_csv(path, mode="a", header=not path.exists(), index=False)
+
+
+def ice_release_map(raw: pd.DataFrame, log: pd.DataFrame) -> pd.Series:
+    """As-of date -> release date, only for the ICE reports we know came out late.
+
+    Late = a run on a day after the scheduled Friday (as-of + 3) found a file without the report.
+    Its release is then the day we first got it: never too early, at most late by the days not run.
+    A report simply downloaded late (PC off, no earlier look) keeps the Friday.
+    """
+    if log.empty:
+        return pd.Series(dtype="datetime64[ns]")
+    looked = pd.to_datetime(log["fetched_at"], format="%d-%m-%Y %H:%M:%S").dt.normalize()
+    latest = pd.to_datetime(log["latest_valuedate"], format=DATE_FORMAT)
+    as_of = pd.to_datetime(_ice_dates(raw), format="%Y-%m-%d")
+    seen = pd.to_datetime(raw["fetched_at"], format="%d-%m-%Y %H:%M:%S").dt.normalize()
+    late = {}
+    for day, first_seen in seen.groupby(as_of).min().items():
+        friday = day + pd.Timedelta(days=3)
+        if ((looked > friday) & (looked <= first_seen) & (latest < day)).any():
+            late[day] = first_seen
+    if late:
+        print("  ICE late reports: " + ", ".join(
+            f"{d.strftime(DATE_FORMAT)} -> {r.strftime(DATE_FORMAT)}" for d, r in late.items()))
+    return pd.Series(late, dtype="datetime64[ns]")
+
+
+def warn_ice_missing(new: pd.DataFrame) -> None:
+    """Say it when the report due last Friday is still not on ICE's site."""
+    due = pd.to_datetime(_ice_dates(new)).max() + pd.Timedelta(days=7)
+    if pd.Timestamp.today().normalize() > due + pd.Timedelta(days=3):
+        print(f"  ICE: report as of ~{due.strftime(DATE_FORMAT)} not out yet, next run tries again")
+
+
 def run_ice(icfg: dict, tickers: list[str] | None) -> pd.DataFrame | None:
     """Fetch ICE years, append to data/cot/ice/raw.parquet. Returns the full ICE raw (or None)."""
     contracts = icfg["contracts"]
@@ -300,7 +349,10 @@ def run_ice(icfg: dict, tickers: list[str] | None) -> pd.DataFrame | None:
         return pd.read_parquet(raw_path).astype("string") if raw_path.exists() else None
     new = pd.concat(parts, ignore_index=True)
     fields = resolve_fields(list(new.columns))
-    return append_raw(new, raw_path, fields, key=_ice_key)
+    raw = append_raw(new, raw_path, fields, key=_ice_key)
+    log_ice_fetch(new)
+    warn_ice_missing(new)
+    return raw
 
 
 # --------------------------------------------------------------------------- clean
@@ -387,8 +439,12 @@ def ice_positions(raw: pd.DataFrame, icfg: dict) -> pd.DataFrame:
     markets = ice_markets(icfg["contracts"])
     fields = resolve_fields(list(raw.columns))
     name_col, kind_col = _col(raw, ICE_NAME_FIELD), _col(raw, ICE_KIND_FIELD)
-    data = raw[[name_col, kind_col] + list(fields.values())].copy()
-    data = data.rename(columns={api: short for short, api in fields.items()})
+    data = raw[[name_col, kind_col]].copy()
+    for short in fields:
+        # ICE renamed some columns in 2021 (Swap__Positions_Short_All -> Swap_Positions_Short_All):
+        # take whichever spelling is filled on each row.
+        spellings = [c for c in raw.columns if _normalise(c) == FIELD_MAP[short]]
+        data[short] = raw[spellings].bfill(axis=1).iloc[:, 0]
     data["_date"] = pd.to_datetime(_ice_dates(raw), format="%Y-%m-%d")
     data["_market"] = data[name_col].str.strip()
     data = data[data["_market"].isin(markets)
@@ -437,14 +493,15 @@ def cftc_release_map(raw: pd.DataFrame, cfg: dict) -> pd.Series:
 
 
 def release_dates(dates: pd.Series, tickers: pd.Series, cfg: dict, ice_tickers: set,
-                  known: pd.Series | None = None) -> pd.Series:
+                  known: pd.Series | None = None, known_ice: pd.Series | None = None) -> pd.Series:
     """Release day of each report.
 
     CFTC: `known` (cftc_release_map) where available, else the schedule: as-of Tuesday + 3 (Friday)
     until cftc.semiweekly_from; from then on semi-weekly (CFTC release 9336-26: as-of Monday ->
     Wednesday, as-of Wednesday -> Friday) = +2.
-    ICE Europe (ice_tickers): + 3 days = Friday 18:30 London (ICE CoT_Notes.pdf). Holiday delays
-    and the ION outage (03/10-02-2023 not published) are not modelled.
+    ICE Europe (ice_tickers): `known_ice` (ice_release_map) where a report came out late, else + 3 =
+    Friday 18:30 London (ICE CoT_Notes.pdf). Delays before 26-12-2026 (holidays, ION outage:
+    03/10-02-2023 not published) are not modelled.
     """
     semi = cfg.get("semiweekly_from")
     lag = pd.Series(int(cfg.get("release_lag_days", 3)), index=dates.index)
@@ -456,15 +513,18 @@ def release_dates(dates: pd.Series, tickers: pd.Series, cfg: dict, ice_tickers: 
     release = dates + pd.to_timedelta(lag, unit="D")
     if known is not None and not known.empty:
         release = dates.map(known).where(~is_ice).fillna(release)
+    if known_ice is not None and not known_ice.empty:
+        release = dates.map(known_ice).where(is_ice).fillna(release)
     return release
 
 
 def build_clean(positions: list[pd.DataFrame], contracts: dict, cfg: dict | None = None,
-                ice_tickers: set | None = None, known: pd.Series | None = None) -> pd.DataFrame:
+                ice_tickers: set | None = None, known: pd.Series | None = None,
+                known_ice: pd.Series | None = None) -> pd.DataFrame:
     """Position frames (any source) -> clean long table. contracts: ticker -> exchange -> code.
 
     cfg: the cftc: block (release-lag rules); ice_tickers: tickers from the ICE report;
-    known: real CFTC release dates (cftc_release_map).
+    known: real CFTC release dates (cftc_release_map); known_ice: late ICE reports (ice_release_map).
     """
     data = pd.concat(positions, ignore_index=True)
     data = _complete_and_total(data, contracts)
@@ -478,7 +538,7 @@ def build_clean(positions: list[pd.DataFrame], contracts: dict, cfg: dict | None
     )
     long_df["valuedate"] = long_df["_date"].dt.strftime(DATE_FORMAT)
     long_df["release_date"] = release_dates(
-        long_df["_date"], long_df["ticker"], cfg or {}, ice_tickers or set(), known
+        long_df["_date"], long_df["ticker"], cfg or {}, ice_tickers or set(), known, known_ice
     ).dt.strftime(DATE_FORMAT)
     long_df["asof"] = pd.Timestamp.today().strftime(DATE_FORMAT)
     long_df["uom"] = "contracts"
@@ -582,7 +642,11 @@ def run_fetch_cftc_cot(source: str | None = None, tickers: list[str] | None = No
     ice_tickers = set(icfg["contracts"]) if (icfg and ice is not None and not ice.empty) else set()
     cftc_raw = pd.read_parquet(cot_dir() / "raw.parquet").astype("string")
     known = cftc_release_map(cftc_raw, cfg)
-    clean = build_clean(positions, contracts, cfg, ice_tickers, known)
+    known_ice = None
+    if ice_tickers and ice_log_path().exists():
+        known_ice = ice_release_map(pd.read_parquet(ice_dir() / "raw.parquet").astype("string"),
+                                    pd.read_csv(ice_log_path(), dtype=str))
+    clean = build_clean(positions, contracts, cfg, ice_tickers, known, known_ice)
     clean_path = cot_dir() / "disagg_fut.parquet"
     save_formatted_parquet(clean, clean_path, CLEAN_COLUMNS)
 
