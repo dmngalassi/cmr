@@ -69,6 +69,8 @@ The daily run pulls EIA monthly (demand, inventories, production, PSM refinery y
 
 The detailed specs and decision logs live in **`models/MODELS.md`** and **`strategies/STRATEGIES.md`**. Read them before changing anything here.
 
+**Live paper book:** how it works and how to check that no trade was changed: [`strategies/LIVE_BOOK.md`](strategies/LIVE_BOOK.md).
+
 - **Models** (estimate a market state, calibrated, not traded): CTA positioning model (`models/cta.py`) validated by regression against CFTC COT managed-money positioning; rolling COT scale (`cta_k.py`). Two indices: rank index (dashboard default) and % vs 97th percentile. Output: `data/models/`.
 - **Strategies:** `config/strategies.yaml` → signals → `backtest/engine.py` → `backtest/report.py`. v1 (since 26-12-2026): `carry`. The v0 families are archived in `strategies/v0/`. VaR-budget sizing, 1-tick costs, cost filter. Output: `data/sst/`.
 - **IS/OOS discipline:** strategies are tuned in-sample only; OOS is revealed once. Those that pass go to `config/survivors.yaml` (candidate / probation / tracking), with a dated note in the strategy's report (`strategies/v1/reports/`).
