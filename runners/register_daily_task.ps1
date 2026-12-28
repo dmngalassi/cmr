@@ -3,7 +3,7 @@
 # Remove it with:  Unregister-ScheduledTask -TaskName "CMR daily data" -Confirm:$false
 
 $TaskName = "CMR daily data"
-$RunAt    = "22:35"   # local time (Rome): after NYMEX settlement (20:30) and the COT release (21:30 Fri)
+$RunAt    = "10:00"   # local time (Rome), the morning after: settles, COT and EIA of the day before are out
 
 $Repo   = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $Repo ".venv\Scripts\python.exe"

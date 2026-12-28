@@ -1,5 +1,5 @@
 # Daily data automation, read by runners/run_daily.py.
-# Task Scheduler fires run_daily once a day (22:30 Rome, after NYMEX settlement and the COT release).
+# Task Scheduler fires run_daily once a day (10:00 Rome, or as soon as the PC is on).
 #
 # Each job:
 #   run:              functions called in order, as "module:function" (a failure stops the job, not the run)

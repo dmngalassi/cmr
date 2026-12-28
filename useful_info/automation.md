@@ -1,7 +1,8 @@
 # Daily data automation
 
 `runners/run_daily.py` runs the jobs in `config/schedule.yaml` once a day, fired by Windows Task Scheduler
-(`runners/register_daily_task.ps1`, 22:30 Rome). Backtests and books are static: run them by hand.
+(`runners/register_daily_task.ps1`, 10:00 Rome, or as soon as the PC is on). Backtests are static: run them by hand.
+The live book is part of the run (`strategies/LIVE_BOOK.md`).
 
 ## How a run works
 1. Loads `.env` (Task Scheduler doesn't get VS Code's `envFile`).
