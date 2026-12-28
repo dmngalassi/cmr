@@ -18,3 +18,4 @@ nbformat
 yfinance
 holidays
 websocket-client
+opentimestamps

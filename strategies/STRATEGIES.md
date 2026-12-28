@@ -109,8 +109,22 @@ Outputs: `data/sst/<source>/<T>/<strategy>/<param_set>/{signals,pnl,trades}/<dat
   limit (`capital_cap`, kept to compare): 1.28, 1.14, 0.80. In-sample the limit acted on 6 days only, so it is a
   protection and not a proven improvement.
 - Rejected: split by line (IS 1.23) and `util50`, same split by line with larger budgets (IS 1.08, max drawdown -$4.9m).
-- Paper trading from 04-01-2027: new signals only, rules frozen until the end of June. Drawdown -$2.3m: check
-  everything. -$4m: close and stop.
+
+### Live book (`live_book.py`, `live_log.py`, `config/live_book.yaml`)
+- `mini_v1/stress_cap` from 04-01-2027, fully systematic, rules frozen until 30-06-2027. Warm-up 28-12-2026 to 03-01-2027
+  in its own folder (`mini_v1_warmup`): not part of the track record, no position is carried over.
+- Same timing as the backtest: signal at settle t, entry at settle t+1, also when the prices reach the file later.
+  `calculated_at` and `days_late` in `book.csv` show the delay.
+- Starts empty: a trade the backtest already holds on the first day is skipped, the line enters on the next one.
+- Drawdown from the P&L peak: -$2.3m warning, -$4m everything out at the next settle and the book stops.
+- Log in `data/paper/<book>/`, one folder per market day, written once. Every folder is sealed (SHA-256, chained to the day
+  before) and the seal is time-stamped on the Bitcoin blockchain (OpenTimestamps). Errors are only corrected forward.
+- A settle revised after we used it: the past day stays as it is, the difference is an `ADJUST` row on the next new day.
+- Editing a file listed under `rules` in `live_book.yaml`, or a parameter of the book, changes `rules_version` for good.
+- Backup: daily job `live_book_backup`, every sealed file copied once to the Google Sheet `CMR_LIVE_BOOK_SHEET_ID`.
+- Daily job `live_book`. By hand: `python -m runners.run_live_book`, check only: `--verify`.
+- Replayed on 2016-2026 it gives the same 1,610 trades as the backtest, same lots cut and VaR; P&L differs by 0.004%
+  (cost of a pair on whole lots, and holidays when only Brent settles).
 
 ### IS / OOS discipline
 - IS up to 31-12-2022, OOS 2023 to 24-12-2026, paper trading from January 2027 (the only clean test).

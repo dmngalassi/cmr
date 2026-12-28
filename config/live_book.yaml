@@ -1,0 +1,50 @@
+# Live (paper) books: strategies/live_book.py computes them, strategies/live_log.py writes the log.
+# Sizing, VaR and stress limits come from `book` / `variant` in config/book.yaml.
+# Output: data/paper/<name>/, one folder per market day, never rewritten.
+live_books:
+  mini_v1_warmup:                # dress rehearsal: job, log, seals, dashboard. Not part of the track record
+    book: mini_v1
+    variant: stress_cap
+    start: 28-12-2026            # first settle seen: a signal of this day is filled at the next settle
+    end: 03-01-2027              # last settle (null = no end)
+    freeze_on: 28-12-2026        # from this day the first run seals a copy of rules and prices (_start)
+    dd_warn: 2300000             # USD lost from the P&L peak: warning only
+    dd_close: 4000000            # USD lost from the P&L peak: everything out at the next settle, book stopped
+
+  mini_v1:                       # the track record: rules frozen until 30-06-2027
+    book: mini_v1
+    variant: stress_cap
+    start: 04-01-2027
+    end: null
+    freeze_on: 03-01-2027
+    dd_warn: 2300000
+    dd_close: 4000000
+
+# Free public servers that put the seal on the Bitcoin blockchain (opentimestamps.org). They only get a hash.
+timestamp_calendars:
+  - https://a.pool.opentimestamps.org
+  - https://b.pool.opentimestamps.org
+  - https://a.pool.eternitywall.com
+
+# Files that decide the trades: their hash is rules_version, a copy is sealed in _start. The parameters of the book and
+# of its lines (config/strategies.yaml, book.yaml and this file) are added by the code, so a new strategy in
+# strategies.yaml does not change the version of a book that does not hold it.
+rules:
+  - strategies/live_book.py
+  - strategies/live_log.py
+  - strategies/book.py
+  - strategies/v1/carry.py
+  - strategies/v1/crack_curve.py
+  - strategies/v1/curve_mom.py
+  - strategies/v1/curve_mom_pairs.py
+  - backtest/engine.py
+  - backtest/io.py
+  - standardizers/stdize_finzdata.py
+  - calculators/time_spreads.py
+  - calculators/roll_adjust.py
+  - analytics/var_vol.py
+  - config/spreads.yaml
+  - config/analytics.yaml
+  - config/futures.yaml
+  - config/expiry.yaml
+  - config/expiry_barchart.yaml

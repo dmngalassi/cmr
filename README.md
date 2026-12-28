@@ -10,7 +10,7 @@ Offline-first Python project for oil-market decision making. Three layers feed o
 
 ```powershell
 pip install -r requirements.txt
-python -m runners.run_daily --only prices_fetch,prices_backup_drive,prices_calcs --force   # prices by hand
+python -m runners.run_daily --only prices_fetch,prices_backup,prices_calcs --force   # prices by hand
 python -m runners.run_daily --dry-run    # scheduled daily jobs (config/schedule.yaml; Task Scheduler runs it at 22:30)
 python -m runners.run_daily --only <job> --force   # any single job, e.g. eia_demand
 python -m runners.run_models            # COT fetch + CTA models (edit MODELS_TO_RUN)
@@ -39,7 +39,7 @@ Imports are absolute from the repo root, so run modules with `python -m` from th
 ├── backtest/         # engine.py, report.py, io.py
 ├── runners/          # daily (scheduler), barchart_calcs, models, strategies, book, refining
 ├── dashboard/        # Streamlit app (see Dashboard)
-├── utils/            # paths, savers, google_sheets, backup_drive, expiry_rules, barchart_expiries, check_overlap, migrate_tickers
+├── utils/            # paths, savers, google_sheets, backup_raw_prices, backup_live_book, backup_drive, expiry_rules, barchart_expiries, check_overlap, migrate_tickers
 ├── useful_info/      # domain notes on EIA/JODI series and balance identities
 └── data/             # git-ignored runtime data
 ```
@@ -51,7 +51,7 @@ Every stage exposes a `run_*()` function; runners call them in dependency order.
 | Step | Module | What it does |
 |---|---|---|
 | Fetch | `fetch_finzdata.py` | FinzData returns a rolling window only (free key: last 30 days), so new rows are **appended** to `raw.parquet` (lost rows can't be re-downloaded). A stored `preliminary` row is replaced once the provider publishes it as `final`; nothing else is ever rewritten. |
-| Backup | `utils/backup_drive.py` | Uploads each root's `raw.parquet` to Google Drive `CMR_backup/finzdata/<T>/` (overwrite + dated copy on Mondays). Upload only; skips a file with fewer rows than the Drive copy. A failure only warns. Barchart raw was uploaded once to `CMR_backup/barchart/<T>/`. |
+| Backup | `utils/backup_raw_prices.py`, `utils/backup_live_book.py` | Two Google Sheets written by the service account. `CMR_BACKUP_SHEET_ID`: one tab per root (`raw_CL`...), skipped if rows in the sheet are missing locally. `CMR_LIVE_BOOK_SHEET_ID`: every file of the live book log, copied once. Both have a restore into `restore/`. Barchart raw was uploaded once to Google Drive (`utils/backup_drive.py`, by hand only: its sign-in expires). |
 | Standardize + stitch | `stdize_finzdata.py`, `stitch_live.py` | Raw → standard columns (4 decimals), then Barchart history is stitched in: Barchart wins where both exist, finzdata after 18-12-2026, curve capped at M18, `preliminary` OI/volume rows dropped. |
 | Spreads | `geo_spreads.py`, `crack_spreads.py`, `time_spreads.py` | Locational `B_CL`, cracks `RB_CL`/`HO_CL`/`CRACK_321` and `RB_HO` (USD/gal ×42 → USD/bbl), time spreads `ts12`, `ts14`, `ts26`, `ts112`, `tsJJ`, `tsDD`. |
 | Roll-adjust | `roll_adjust.py` | Roll 3 weekdays (Mon–Fri) before last trade date; spreads roll on the earliest-expiring leg. |
@@ -100,8 +100,9 @@ YAML in `config/` drives everything: add new items there, not in code. Secrets l
 | `FINZDATA_API_KEY` | Futures prices |
 | `EIA_API_KEY` | EIA S&D and spot prices |
 | `CMR_SND_SHEET_ID`, `CMR_EIA_WEEKLY_SHEET_ID`, `CMR_EIA_WEEKLY_DETAILED_SHEET_ID` | S&D Google Sheets |
-| `GDRIVE_BACKUP_FOLDER_ID` | Drive folder for raw price backups (`Oauth_credentials.json` + `Oauth_drive_token.json`, git-ignored) |
-| `CMR_BACKUP_SHEET_ID` | Old raw prices backup sheet (archive, no longer written) |
+| `GDRIVE_BACKUP_FOLDER_ID` | Drive folder of the Barchart raw upload, not used by the daily job (`Oauth_credentials.json` + `Oauth_drive_token.json`, git-ignored) |
+| `CMR_BACKUP_SHEET_ID` | Backup of the raw finzdata prices |
+| `CMR_LIVE_BOOK_SHEET_ID` | Backup of the live book log |
 
 CFTC COT needs no key. Google OAuth/service-account JSON files are git-ignored. Commit code, config and docs; never data or secrets.
 

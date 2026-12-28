@@ -69,6 +69,11 @@ def get_pages():
         ],
         "Risk": [
             st.Page(
+                "pages/risk/live_book.py",
+                title="Live Book",
+                icon=":material/play_circle:",
+            ),
+            st.Page(
                 "pages/risk/risk_metrics.py",
                 title="Risk Metrics",
                 icon=":material/shield:",
