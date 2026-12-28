@@ -72,7 +72,7 @@ The detailed specs and decision logs live in **`models/MODELS.md`** and **`strat
 - **Models** (estimate a market state, calibrated, not traded): CTA positioning model (`models/cta.py`) validated by regression against CFTC COT managed-money positioning; rolling COT scale (`cta_k.py`). Two indices: rank index (dashboard default) and % vs 97th percentile. Output: `data/models/`.
 - **Strategies:** `config/strategies.yaml` → signals → `backtest/engine.py` → `backtest/report.py`. v1 (since 26-12-2026): `carry`. The v0 families are archived in `strategies/v0/`. VaR-budget sizing, 1-tick costs, cost filter. Output: `data/sst/`.
 - **IS/OOS discipline:** strategies are tuned in-sample only; OOS is revealed once. Those that pass go to `config/survivors.yaml` (candidate / probation / tracking), with a dated note in the strategy's report (`strategies/v1/reports/`).
-- **Book** (`strategies/book.py`, `config/book.yaml`): sizes survivor lines by inverse vol under a book VaR limit, nets same-contract lots and trims by component VaR. Expected shortfall and stress tests are monitoring only.
+- **Book** (`strategies/book.py`, `config/book.yaml`): splits the book VaR between strategies and then between their lines (inverse vol) under a VaR limit, nets same-contract lots and trims by component VaR. Expected shortfall and stress tests are monitoring only.
 
 ## Dashboard
 

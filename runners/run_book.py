@@ -4,8 +4,8 @@ Needs the lines' backtests on disk first (python -m runners.run_strategies).
 Edit BOOKS_TO_RUN to choose what runs, then (repo root):
     python -m runners.run_book
 From code:
-    run_books("survivors_v0")                        # every variant + comparison table
-    run_books("survivors_v0", variants=["util50"])   # one variant
+    run_books("mini_v1")                        # every variant + comparison table
+    run_books("mini_v1", variants=["stress_cap"])   # one variant
     run_books(save=False, compare=False)             # dry run: print reports, write nothing
 """
 
@@ -15,7 +15,7 @@ from strategies.book import book_variants, compare_books, run_book
 
 
 # Books run by default (names = blocks under `books:` in config/book.yaml), every variant each.
-BOOKS_TO_RUN = []  # empty since the clean restart (26-12-2026)
+BOOKS_TO_RUN = ["mini_v1"]
 
 
 def run_books(

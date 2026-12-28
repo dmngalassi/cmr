@@ -96,6 +96,22 @@ Outputs: `data/sst/<source>/<T>/<strategy>/<param_set>/{signals,pnl,trades}/<dat
 - No entry on the day of an exit. From the next settle we go back in if the signal is still on.
 - If the signals carry a `report` column (`cover`), after an SL we wait for the next report.
 
+### Book (`config/book.yaml`, `mini_v1/stress_cap`, 28-12-2026)
+- All ten survivor lines. Total 1-day VaR budget $1m, split by inverse vol (252 days): first between the three
+  strategies, then between their lines. Max $200k per line. Carry alone has 6 lines, almost the same trade:
+  a split by line would give it 72% of the risk.
+- Book VaR on 90 days, limit $1m. Above 70% new entries are scaled down, then open trades are trimmed.
+- P&L comes from the engine, so SL and TP are closed at their level. Pair lines are sized in % of the unit trade,
+  then each leg is rounded to whole lots.
+- Stress limit $4m: new entries are cut so that the worst past day, applied to today's positions without stops, costs
+  at most $4m. VaR alone does not see it: in February 2025 VaR was $697k, a repeat of 09-03-2022 would have cost $9m.
+- Sharpe IS 1.29, OOS 1.19 (0.86 without Q1-26), max drawdown -$3.3m, worst day -$1.5m (09-03-2022). Without the stress
+  limit (`capital_cap`, kept to compare): 1.28, 1.14, 0.80. In-sample the limit acted on 6 days only, so it is a
+  protection and not a proven improvement.
+- Rejected: split by line (IS 1.23) and `util50`, same split by line with larger budgets (IS 1.08, max drawdown -$4.9m).
+- Paper trading from 04-01-2027: new signals only, rules frozen until the end of June. Drawdown -$2.3m: check
+  everything. -$4m: close and stop.
+
 ### IS / OOS discipline
 - IS up to 31-12-2022, OOS 2023 to 24-12-2026, paper trading from January 2027 (the only clean test).
 1. Write the idea, the grid and the pass rule in `v1/reports/` **before** running.
@@ -107,5 +123,5 @@ Outputs: `data/sst/<source>/<T>/<strategy>/<param_set>/{signals,pnl,trades}/<dat
 
 ## 4. Open questions
 1. M2-M6: what is the real bid/ask when traded as one spread? It decides the cost and the 5% rule.
-2. The one-third size per VaR window of the carry survivors and the half size per exit of the pair are not in the engine yet.
-3. Limits on total VaR across open trades.
+2. SL and TP in live trading are resting orders: they also fill when the price only touches the level during the day.
+   The backtest does not see it (no highs and lows). Paper trading records both P&Ls.

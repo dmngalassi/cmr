@@ -3,12 +3,58 @@
 # own backtest (data/sst/<source>/<T>/<strategy>/<param_set>/). Once a book's OOS
 # has been looked at, its params are frozen: changes need a new book name.
 #
-# Sizing:  budget_i = limit * (1/vol_i) / sum(1/vol), vol_i = std of the line's unit
-#          daily net PnL (at the backtest's $100k) over vol_window days (incl. t),
-#          capped at `cap` (excess redistributed). Book lots = floor(budget / (entry_var * size)).
+# Sizing:  budget_total is split by inverse vol (vol = std of the unit daily net PnL, at the backtest's
+#          $100k, over vol_window days incl. t), capped at `cap` per line (excess redistributed).
+#          split: line           all lines together (December 2026 books)
+#                 strategy_equal same budget to each strategy, then inverse vol between its lines
+#                 strategy_risk  inverse vol between strategies, then inverse vol between their lines
+#          Book lots = floor(budget / (entry_var * size)).
 # Risk:    ex-ante 1d VaR (historical simulation: today's net lots x last var_window
 #          radj changes, quantile var_q). Above act_at * limit: new entries scaled,
 #          then existing lines trimmed, highest component VaR first, back to act_at * limit.
+# Stress:  stress_limit (USD, none = off): new entries are cut so that the worst one-day loss of the positions carried,
+#          on every past day (stress_scope: history) or on stress_days only (named), stays within it. No stops assumed.
+#          Open trades are not touched.
+# Exits:   PnL comes from the engine, so SL / TP are closed at their level (stop_fill in strategies.yaml).
 
-# Clean restart 26-12-2026: empty. Old entries in git and data/_archive/strategies_2026-12-26/config/.
-books: {}
+# Old books: git and data/_archive/strategies_2026-12-26/config/.
+books:
+  mini_v1:                            # 28-12-2026: the 10 lines of config/survivors.yaml, paper trading from January 2027
+    lines:
+      - {ticker: HO,   strategy: carry,       param_set: m2_q_v30}
+      - {ticker: HO,   strategy: carry,       param_set: m2_q_v60}
+      - {ticker: HO,   strategy: carry,       param_set: m2_q_v90}
+      - {ticker: B,    strategy: carry,       param_set: m2_q_v30}
+      - {ticker: B,    strategy: carry,       param_set: m2_q_v60}
+      - {ticker: B,    strategy: carry,       param_set: m2_q_v90}
+      - {ticker: CL,   strategy: crack_curve, param_set: m12_5d_s252_swing_h20, dataset: ts112}
+      - {ticker: B,    strategy: crack_curve, param_set: m12_5d_s252_swing_h20, dataset: ts112}
+      - {ticker: PAIR, strategy: curve_mom,   param_set: pair_3m_fast}
+      - {ticker: PAIR, strategy: curve_mom,   param_set: pair_3m_swing}
+    dataset: outright                 # default dataset of the lines
+    limit: 1000000                    # book 1d VaR95 limit, USD
+    act_at: 0.70                      # scale new entries / trim above this share of the limit
+    cap: 200000                       # max budget per line (per-trade 1d VaR), USD
+    vol_window: 252                   # days of unit PnL for the inverse-vol weights
+    min_active_days: 20               # a line needs >= 20 days with PnL != 0 in the window, else median budget
+    var_window: 90                    # days of radj changes in the ex-ante VaR scenarios
+    var_q: 0.95
+    # tail monitoring only: reported, never used by sizing / trims
+    es_q: 0.975                       # ES on the var_window scenarios and on full history (es975_long)
+    stress_days:                      # named shock days; a day counts only once t >= that date
+      opec_no_cut:      "28-11-2014"
+      saudi_price_war:  "09-03-2020"
+      wti_negative:     "20-04-2020"
+      omicron:          "26-11-2021"
+      ukraine_reversal: "09-03-2022"
+    variants:
+      stress_cap:                     # the one for paper trading: capital_cap + stress limit
+        budget_total: 1000000
+        cap_from_util: 0.0
+        split: strategy_risk
+        stress_limit: 4000000         # = drawdown at which the book is closed
+        stress_scope: history
+      capital_cap:                    # budgets sum to the limit, $200k cap always
+        budget_total: 1000000
+        cap_from_util: 0.0
+        split: strategy_risk          # carry has 6 of 10 lines, almost the same trade: split by strategy first
