@@ -54,6 +54,11 @@ def get_pages():
                 title="CTA",
                 icon=":material/trending_up:",
             ),
+            st.Page(
+                "pages/flow/index_roll.py",
+                title="Index Roll",
+                icon=":material/autorenew:",
+            ),
         ],
         "SST": [
             st.Page(

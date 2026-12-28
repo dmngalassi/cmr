@@ -12,6 +12,7 @@ from time import perf_counter
 from fetchers.cot.fetch_cftc_cot import run_fetch_cftc_cot
 from models.cta import run_cta
 from models.cta_k import run_cta_k, run_cta_validation
+from models.index_roll import run_index_roll
 
 
 MODEL_RUNNERS = {
@@ -19,10 +20,11 @@ MODEL_RUNNERS = {
     "cta": run_cta,
     "cta_k": run_cta_k,  # rolling COT scale K (needs cot + cta outputs)
     "cta_validation": run_cta_validation,  # COT validation of the combo grid (needs cot only); NOT in the default run
+    "index_roll": run_index_roll,  # BCOM / GSCI roll vs OI, config/index_roll.yaml
 }
 
 # Run by default, in this order.
-MODELS_TO_RUN = ["cot", "cta", "cta_k"]
+MODELS_TO_RUN = ["cot", "cta", "cta_k", "index_roll"]
 
 
 def run_models(

@@ -1,0 +1,76 @@
+# Commodity index roll model (models/index_roll.py, spec: models/MODELS.md section 2).
+# Updated BY HAND once a year (Nov): add next year's weights, re-check the contract tables, add new AUM figures.
+
+source: live
+tickers: [CL, B, HO, RB]
+calendar_ticker: CL        # US trading days define the business-day count (also for Brent)
+first_year: 2015
+depth: 7                   # M1..M7; M4-M7 = contracts neither index trades (control)
+
+windows:                   # business days of the month
+  roll: [5, 9]             # where OI moves for both indices (BCOM's official days are 6-10, OI shows it on 5-9)
+  baseline: [2, 3, 4, 10, 11, 12]   # normal pace, symmetric around the roll so a straight trend cancels
+
+net_share: 0.60            # ASSUMPTION: net / gross index exposure, CFTC index investment data, 2014-15
+
+price_study:
+  end: "31-12-2022"        # prices after this date are NOT used (kept clean for future tests)
+  before_days: 10          # trading days up to the settle of business day 4
+
+# held = contract month letter held at the START of each month, Jan..Dec. Roll = move to next month's letter.
+# Same tables in every edition read: BCOM 2017, 2023, 2026; S&P GSCI 2016, 2023, 2026.
+indices:
+  BCOM:
+    roll_days: [6, 10]     # official
+    held:
+      CL: HHKKNNUUXXFF
+      B:  HKKNNUUXXFFH
+      HO: HHKKNNUUXXFF
+      RB: HHKKNNUUXXFF
+    aum_hold: true         # after the last figure keep it, flagged "held"
+    aum:                   # USD bn. Bloomberg counts long PLUS short exposure, swaps included
+      "30-06-2020": 56.34  # BCOM brochure 2024
+      "09-11-2021": 100    # press release: over $100bn
+      "30-06-2022": 119.46 # BCOM brochure 2024
+      "31-10-2022": 110    # over $110bn, date approximate
+      "31-01-2024": 100    # brochure January 2024: over $100bn
+      "31-10-2024": 102    # 2025 target weights release
+      "31-12-2024": 108.8  # 2026 rebalance FAQ
+    weights:               # % target weight, January of each year
+      2015: {CL: 7.84349, B: 7.15651, HO: 3.76092, RB: 3.69285}   # Bloomberg 2016 target weights release
+      2016: {CL: 7.46976, B: 7.53024, HO: 3.82904, RB: 3.74788}   # Bloomberg 2016 target weights release
+      2017: {CL: 7.1781, B: 7.8219, HO: 3.8295, RB: 3.7645}   # Bloomberg 2018 target weights
+      2018: {CL: 7.31933, B: 7.68067, HO: 3.66524, RB: 3.75066}   # Bloomberg 2019 target weights
+      2019: {CL: 7.65786, B: 7.34214, HO: 2.15967, RB: 2.29411}   # Bloomberg 2020 target weights
+      2020: {CL: 7.99064, B: 7.00936, HO: 2.11372, RB: 2.25836}   # Bloomberg 2020 target weights
+      2021: {CL: 8.14483, B: 6.85517, HO: 2.08201, RB: 2.17918}   # Bloomberg 2022 target weights
+      2022: {CL: 8.03688, B: 6.96312, HO: 2.05263, RB: 2.1728}   # Bloomberg 2022 target weights
+      2023: {CL: 7.77, B: 7.23, HO: 2.1, RB: 2.2}   # BCOM methodology 2023 (rounded)
+      2024: {CL: 7.362, B: 7.638, HO: 2.16042, RB: 2.20735}   # Bloomberg 2025 target weights release
+      2025: {CL: 6.96601, B: 8.034, HO: 2.20393, RB: 2.17026}   # Bloomberg 2025 target weights release
+      2026: {CL: 6.63984, B: 8.36016, HO: 2.19225, RB: 2.15472}   # Bloomberg 2027 target weights
+      2027: {CL: 6.41443, B: 8.58557, HO: 2.23904, RB: 2.09566}   # Bloomberg 2027 target weights
+  GSCI:
+    roll_days: [5, 9]      # official
+    held:
+      CL: GHJKMNQUVXZF
+      B:  HJKMNQUVXZFG
+      HO: GHJKMNQUVXZF
+      RB: GHJKMNQUVXZF
+    aum_hold: false        # one figure only: expected lots stay empty elsewhere
+    aum:
+      "31-12-2017": 4.63   # S&P Global 2018 fact book (indexed + benchmarked)
+    weights:               # % reference dollar weight
+      2015: {CL: 20.91, B: 21.52, HO: 5.56, RB: 5.5}   # S&P GSCI methodology Feb 2016
+      2016: {CL: 23.04, B: 20.43, HO: 5.21, RB: 5.31}   # S&P GSCI methodology Feb 2016
+      2017: {CL: 23.87, B: 18.66, HO: 4.543, RB: 4.947}   # ESTIMATE: mean of 2016 and 2018 (official value not found)
+      2018: {CL: 24.7, B: 16.89, HO: 3.876, RB: 4.584}   # S&P 2019 weights announcement
+      2019: {CL: 26.42, B: 18.61, HO: 4.449, RB: 4.484}   # S&P 2020 weights announcement
+      2020: {CL: 25.3076, B: 18.4082, HO: 4.2726, RB: 4.53148}   # S&P 2021 weights announcement
+      2021: {CL: 21.7845, B: 16.1004, HO: 4.08429, RB: 3.70269}   # S&P 2022 weights announcement
+      2022: {CL: 20.3408, B: 17.1879, HO: 3.50192, RB: 4.33532}   # S&P 2022 weights announcement
+      2023: {CL: 21.83, B: 19.94, HO: 4.62, RB: 4.6}   # S&P GSCI methodology Dec 2023
+      2024: {CL: 19.3087, B: 20.7288, HO: 4.81221, RB: 4.38542}   # S&P 2025 weights announcement
+      2025: {CL: 20.2571, B: 20.7266, HO: 4.22368, RB: 3.90165}   # S&P 2025 weights announcement
+      2026: {CL: 17.7892, B: 18.2246, HO: 3.68676, RB: 3.29015}   # S&P 2027 weights announcement
+      2027: {CL: 15.90096, B: 18.37963, HO: 4.06786, RB: 3.47377}   # S&P 2027 weights announcement

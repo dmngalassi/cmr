@@ -200,3 +200,30 @@ runners/run_models.py  (python -m runners.run_models)
   3. **r2_strict** (IS fit applied to OOS) becomes the official OOS metric of the pass rule.
 - Open: why CL's MM response shrank (trend AUM moving to Brent? test with B vs CL K ratio); does the short-leg recovery lead a CL/HO fit recovery; HO crack term as a second regressor for HO lots; dashboard flags ("lots indicative" when rolling R² < 0.2, K_L / K_S note next to the CL/HO ladder).
 
+## 2. Index roll: BCOM and S&P GSCI vs open interest (`models/index_roll.py`, v1 28-12-2026)
+
+**Question:** do the monthly index rolls move OI, and does that give a trading edge? **Answer:** they move OI, no edge found.
+
+### 2.1 Definitions (params, weights, AUM and sources in `config/index_roll.yaml`)
+- **Contracts:** GSCI sells M1 and buys M2 every month (business days 5-9). BCOM sells M1 and buys M3 every second month (days 6-10; CL/HO/RB even months, Brent odd). M positions are fixed at the start of the month. Business days are counted on the CL calendar.
+- **OI excess** = OI change on days 5-9 minus 5 × the mean daily change on days 2-4 and 10-12, same contract. One window for both indices because BCOM's flow also shows on days 5-9.
+- **Expected lots** = AUM × weight / (price × 1,000 bbl), price = settle of the sold contract on day 4. Net = 60% of gross (CFTC 2014-15, assumption).
+- **AUM quality:** `published` (within 45 days), `interpolated`, `held` (after the last figure), `missing`. BCOM starts in mid-2020; GSCI has one figure (2017).
+- **Limits:** index lots cannot be observed; the excess includes everyone who rolls on the same days. In BCOM months the M1 excess is BCOM and GSCI together. GSCI 2017 weights are estimated.
+
+### 2.2 Outputs (`data/models/index_roll/live/<ticker>/`, rebuilt on every run)
+| File | One row per | Content |
+|---|---|---|
+| `daily` | date × contract (M1-M7) | business day, phase, role in each index, OI, OI change |
+| `rolls` | month × index | contracts, weight, AUM, expected lots, OI change and excess (sold, bought), M4-M7 control. `provisional` until day 12 |
+| `price_study` | month × spread (M1-M2, M1-M3) | change before / during / after, USD/bbl. **Stops at `price_study.end` (31-12-2022)** to keep later prices unseen |
+
+### 2.3 Results
+- **OI excess, k lots per roll, 2015-26, BCOM roll months vs other months (t of the difference):** M3: CL 20.5 vs 4.3 (4.5), B 18.6 vs 1.1 (6.3), RB 3.5 vs 1.4 (2.7), HO 3.7 vs 1.0 (3.1). M4-M7 between 0.3 and 0.9 in both.
+- **Price 2015-22, days 5-9, M1-M2:** CL -8.9 c/bbl (t -2.0), B -5.1 (-1.6), RB -8.7 (-1.3), HO -4.0 (-0.4).
+- **OI shift (both legs) vs M1-M3 change in the same days, rank correlation:** CL -0.40, RB -0.29, B -0.13, HO 0.00 (noise band ±0.29, 48 rolls). The CL link is real in-sample but the shift is known only on day 12.
+- **Trading test (reversal after the roll, in-sample 2016-22, 4 products):** Sharpe 0.30, -0.32 without 2020; random calendars reach 0.58 (95th percentile). Fails. Out-of-sample 2023-26 not opened.
+
+### 2.4 Upkeep
+- Daily job `index_roll` in `config/schedule.yaml` (after `prices_calcs`). Dashboard: Money Flow → Index Roll.
+- **By hand, once a year (November):** add next year's weights, check the contract tables, add new AUM figures. Missing weights only print a warning and leave expected lots empty.

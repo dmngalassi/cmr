@@ -260,6 +260,8 @@ def _read_model_parquet(path_str: str, mtime: float) -> pd.DataFrame:
     if "matkey" in data.columns:
         data["matkey"] = data["matkey"].astype(str).str.zfill(6)
     sort_columns = [c for c in ("valuedate", "k") if c in data.columns]
+    if not sort_columns:
+        return data
     return data.sort_values(sort_columns).reset_index(drop=True)
 
 
@@ -289,6 +291,18 @@ def load_cta(source: str, ticker: str, combo: str, table: str) -> pd.DataFrame:
         raise FileNotFoundError(f"CTA file not found: {file_path}")
     return _read_model_parquet(str(file_path), file_path.stat().st_mtime)
 
+
+INDEX_ROLL_TABLES = ("daily", "rolls", "price_study")
+
+
+def load_index_roll(source: str, ticker: str, table: str) -> pd.DataFrame:
+    """Load an index-roll model table: 'daily' (day x contract), 'rolls' (month x index) or 'price_study'."""
+    if table not in INDEX_ROLL_TABLES:
+        raise ValueError(f"Unknown index roll table '{table}'. Choose from {list(INDEX_ROLL_TABLES)}.")
+    file_path = get_data_root() / "models" / "index_roll" / source / ticker / f"{table}.parquet"
+    if not file_path.exists():
+        raise FileNotFoundError(f"Index roll file not found: {file_path}")
+    return _read_model_parquet(str(file_path), file_path.stat().st_mtime)
 
 
 # ---------------------------------------------------------------------------
