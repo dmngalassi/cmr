@@ -1,6 +1,6 @@
 """Live Book page: the paper book as written in its log, data/paper/<name>/ (strategies/live_log.py).
 
-Everything shown comes from the sealed files, nothing is recalculated here and nothing is written.
+Everything shown comes from the sealed files, except the expected contract of the orders. Nothing is written.
 The seals are checked every time the page is opened.
 """
 
@@ -22,6 +22,8 @@ from strategies.live_log import (
     verify_log,
 )
 from strategies.book import load_book_config
+from strategies.live_book import far_leg
+from strategies.v1.carry import next_roll_dates
 
 
 PRICE_FORMAT = st.column_config.NumberColumn(format="%.4f")
@@ -86,19 +88,46 @@ def _kpis(book: pd.DataFrame, cfg: dict, limits: dict) -> None:
     st.markdown(f":{STATUS_COLORS[last['status']]}[**{last['status']}**]: {text[last['status']]}{note}")
 
 
-def _orders(orders: pd.DataFrame, last_day: pd.Timestamp) -> None:
+def expected_contract(ticker: str, dataset: str, curve: pd.Series, day: pd.Timestamp) -> str:
+    """Contract an order of `day` should be filled on, from the roll calendar: M2, or M1/M12 for ts112.
+
+    curve: contracts (MMYYYY) with a settle on `day`. The fill is at the next settle, so a roll on that day counts.
+    Example, 28-12-2026: RB Jan-27 rolls that day -> M1 Feb-27, M2 '032027'.
+    """
+    fill_day = day + pd.offsets.BDay(1)
+    curve = curve.drop_duplicates()
+    ahead = curve[next_roll_dates(ticker, curve) > fill_day]        # M2 and later on the fill day
+    if ahead.empty:
+        return ""
+    held = pd.PeriodIndex(pd.to_datetime(ahead, format="%m%Y"), freq="M").min()
+    if dataset == "outright":
+        return held.strftime("%m%Y")
+    near = (held - 1).strftime("%m%Y")
+    return f"{near}/{far_leg(near, dataset)}"
+
+
+def _orders(orders: pd.DataFrame, prices: pd.DataFrame, limits: dict, last_day: pd.Timestamp) -> None:
     st.subheader("Orders for the next settle")
     today = orders[orders["day"] == last_day] if len(orders) else orders
     if today.empty:
         st.info("No order: nothing to do at the next settle unless a stop or a target is passed.")
         return
-    view = today.assign(line=_short(today["line"]))[
-        ["action", "reason", "line", "ticker", "lots", "lots_requested", "signal_value", "entry_var", "line_budget"]].astype({"lots_requested": "Int64"})
+    settles = prices[prices["valuedate"] == last_day.strftime("%d-%m-%Y")]
+    datasets = {f"{ln['strategy']}/{ln['param_set']}": ln.get("dataset", limits["dataset"]) for ln in limits["lines"]}
+    today = today.assign(line=_short(today["line"]))
+    contracts = [expected_contract(t, datasets[ln], settles.loc[settles["ticker"] == t, "matkey"], last_day)
+                 for t, ln in zip(today["ticker"], today["line"])]
+    view = today.assign(contract=contracts)[
+        ["action", "reason", "line", "ticker", "contract", "lots", "lots_requested", "signal_value", "entry_var",
+         "line_budget"]].astype({"lots_requested": "Int64"})
     st.dataframe(view.rename(columns={
-        "action": "Action", "reason": "Reason", "line": "Strategy", "ticker": "Ticker", "lots": "Lots",
-        "lots_requested": "Before limits", "signal_value": "Signal", "entry_var": "VaR (price)", "line_budget": "Budget $"}),
+        "action": "Action", "reason": "Reason", "line": "Strategy", "ticker": "Ticker",
+        "contract": "Expected contract", "lots": "Lots", "lots_requested": "Before limits",
+        "signal_value": "Signal", "entry_var": "VaR (price)", "line_budget": "Budget $"}),
         width="stretch", hide_index=True,
         column_config={"Signal": PRICE_FORMAT, "VaR (price)": PRICE_FORMAT, "Budget $": USD_FORMAT})
+    st.caption("Expected contract comes from the roll calendar, it is not in the sealed file. "
+               "The contract really traded is written at the fill, in Open positions.")
 
 
 def _positions(positions: pd.DataFrame, last_day: pd.Timestamp) -> None:
@@ -177,8 +206,9 @@ def _book_tab(name: str, cfg: dict) -> None:
     book = _load(name, "book")
     last_day = book["day"].iloc[-1]
     _seal_line(name, book)
-    _kpis(book, cfg, load_book_config(cfg["book"], cfg["variant"]))
-    _orders(_load(name, "orders"), last_day)
+    limits = load_book_config(cfg["book"], cfg["variant"])
+    _kpis(book, cfg, limits)
+    _orders(_load(name, "orders"), _load(name, "prices"), limits, last_day)
     _positions(_load(name, "positions"), last_day)
     _equity(book, cfg, name)
     _trades(_load(name, "trades"), name)
