@@ -3,6 +3,13 @@ import streamlit as st
 
 def get_pages():
     return {
+        "Brief": [
+            st.Page(
+                "pages/brief/morning_brief.py",
+                title="Morning Brief",
+                icon=":material/wb_sunny:",
+            ),
+        ],
         "PDOs": [
             st.Page(
                 "pages/prices/pdo_brent.py",

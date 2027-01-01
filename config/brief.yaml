@@ -1,0 +1,69 @@
+# Morning Brief page. Yahoo prices are for reading only: nothing in the pipeline or in the live book uses them.
+# Oil contracts are built as <yahoo root><month code><yy>.NYM, e.g. CLG27.NYM. Month codes: config/futures.yaml,
+# legs of spreads and cracks: config/spreads.yaml.
+settle_hour_ny: 17          # a daily Yahoo close counts as a settle from this hour, New York time
+sigma_days: 60              # days of daily changes in the sigma
+alert_sigma: 2.0            # moves at or above this are marked
+top_moves: 6                # oil rows shown, the others are one click away
+cache_minutes: 15
+
+oil_roots:                  # our root -> Yahoo root, name, decimals, tolerance vs our settle
+  CL: {yahoo: CL, name: WTI, decimals: 2, tolerance: 0.011}
+  B: {yahoo: BZ, name: Brent, decimals: 2, tolerance: 0.011}
+  RB: {yahoo: RB, name: RBOB, decimals: 4, tolerance: 0.00011}
+  HO: {yahoo: HO, name: ULSD, decimals: 4, tolerance: 0.00011}
+
+spreads:                    # tickers of config/spreads.yaml
+  B_CL: Brent-WTI
+  RB_CL: RBOB crack
+  HO_CL: ULSD crack
+  CRACK_321: 3-2-1 crack
+
+macro:                      # change: pct = %, bp = basis points, abs = points
+  DX-Y.NYB: {name: Dollar index, decimals: 2, change: pct}
+  ^TNX: {name: US 10Y yield, decimals: 2, change: bp}
+  ^GSPC: {name: S&P 500, decimals: 0, change: pct}
+  ^VIX: {name: VIX, decimals: 2, change: abs}
+  NG: {name: Henry Hub gas, decimals: 3, change: pct, futures: true}   # futures: contract picked by date
+
+us_fundamentals:            # data/eia/weekly/detailed: file, series, scale, unit
+  years: 5                  # same ISO week, average of the last N years (the US Weekly page uses 4)
+  new_days: 2               # marked as new when the file changed within N days
+  rows:
+    - {name: Crude stocks, flow: stocks, series: stocks_crude_commercial, scale: 0.001, unit: mb, decimals: 1}
+    - {name: Gasoline stocks, flow: stocks, series: stocks_gasoline_total, scale: 0.001, unit: mb, decimals: 1}
+    - {name: Distillate stocks, flow: stocks, series: stocks_distillate, scale: 0.001, unit: mb, decimals: 1}
+    - {name: Refinery runs, flow: runs, series: runs_crude_net_input, scale: 0.001, unit: mb/d, decimals: 2}
+
+news:
+  max_titles: 8
+  max_per_theme: 3
+  hours: 48                 # 84 on Sunday and Monday, so the weekend is covered
+  feeds:                    # titles are shown as published, with a link to the source
+    OilPrice: https://oilprice.com/rss/main
+    Rigzone: https://www.rigzone.com/news/rss/rigzone_latest.aspx
+  themes:                   # first match wins; whole words, case ignored, * = any ending; no match = not shown
+    Refining: [refin*, crack, cracks, diesel, gasoline, jet fuel, distillate*, biofuel*, rins]
+    Stocks and demand: [inventor*, stockpile*, crude build, crude draw, oil demand, demand forecast, crude imports, storage draw]
+    Geopolitics: [hormuz, houthi*, tanker*, sanction*, iran*, red sea, strait, drone*, oil embargo, pipeline attack*]
+    Supply: [opec*, oil production, oil output, crude output, oilfield*, oil field*, shale, rig count, barrels, bpd, crude exports, output cut*, quota*]
+    Prices and macro: [oil price*, crude price*, brent, wti, oil futures, federal reserve, inflation, dollar]
+
+agenda:
+  show: 3
+  eia_weekly: {name: EIA weekly stocks, time: "10:30", holiday_time: "12:00"}   # Wednesday; Thursday if Mon-Wed has a US holiday
+  events:                   # New York time. Update once a year
+    - name: US CPI          # bls.gov/schedule/news_release/cpi.htm
+      time: "08:30"
+      dates: [2027-01-13, 2027-02-11, 2027-03-10, 2027-04-13, 2027-05-12, 2027-06-10, 2027-07-14, 2027-08-11,
+              2027-09-14, 2027-10-14, 2027-11-10, 2027-12-10]
+    - name: Fed decision    # federalreserve.gov/monetarypolicy/fomccalendars.htm
+      time: "14:00"
+      dates: [2027-01-27, 2027-03-17, 2027-04-28, 2027-06-09, 2027-07-28, 2027-09-15, 2027-11-17]
+    - name: EIA STEO        # eia.gov/outlooks/steo/release_schedule.php
+      time: "12:00"
+      dates: [2027-01-12, 2027-02-09, 2027-03-09, 2027-04-06, 2027-05-11, 2027-06-08, 2027-07-07, 2027-08-10,
+              2027-09-08, 2027-10-13, 2027-11-09, 2027-12-07]
+    - name: OPEC+ ministerial meeting   # add the monthly meetings when OPEC announces them
+      time: null
+      dates: [2027-06-06]
